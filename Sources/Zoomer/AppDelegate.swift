@@ -147,6 +147,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        settings.importActionFiles(urls)
+    }
+
     private func refreshMenu() { statusItem.menu = makeMenu() }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -186,6 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
+        let importItem = NSMenuItem(title: "Import Actions…", action: #selector(showImport), keyEquivalent: "")
+        importItem.target = self
+        menu.addItem(importItem)
         let permissionItem = NSMenuItem(title: "Permissions…", action: #selector(showPermissions), keyEquivalent: "")
         permissionItem.target = self
         menu.addItem(permissionItem)
@@ -264,6 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.representedObject = action
         return item
     }
+
+    @objc private func showImport() { settings.showImportPanel() }
 
     @objc private func showSettings() { settings.showWindow(nil) }
 

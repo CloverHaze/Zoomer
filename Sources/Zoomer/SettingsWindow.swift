@@ -1,13 +1,39 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 private final class SettingsRow: NSTableRowView {
-    override func drawSelection(in dirtyRect: NSRect) {
+    override var isSelected: Bool { didSet { needsDisplay = true } }
+    override var isEmphasized: Bool { didSet { needsDisplay = true } }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        guard isSelected else { return }
         let color = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0.43, green: 0.28, blue: 0.42, alpha: isEmphasized ? 0.95 : 0.65)
             : NSColor(srgbRed: 0.83, green: 0.69, blue: 0.78, alpha: isEmphasized ? 0.92 : 0.58)
         color.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
+}
+
+private final class SettingsOutline: NSOutlineView {
+    var copySelection: (() -> Bool)?
+    var pasteSelection: (() -> Bool)?
+
+    @objc func copy(_ sender: Any?) { _ = copySelection?() }
+    @objc func paste(_ sender: Any?) { _ = pasteSelection?() }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).intersection([.command, .shift, .option, .control])
+        if window?.firstResponder === self, flags == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "c": if copySelection?() == true { return true }
+            case "v": if pasteSelection?() == true { return true }
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
 
@@ -53,7 +79,9 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     }
 
     private static let dragType = NSPasteboard.PasteboardType("com.zoomer.windowmanager.local-action")
-    private let outline = NSOutlineView()
+    private static let archiveType = NSPasteboard.PasteboardType(ActionArchive.typeIdentifier)
+    private static let fileType = UTType(exportedAs: ActionArchive.typeIdentifier, conformingTo: .json)
+    private let outline = SettingsOutline()
     private let detail = NSView()
     private let store: ActionStore
     private let group = Node(.group)
@@ -63,6 +91,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     private var reloading = false
     private var hosted: NSView?
     var onPermissions: (() -> Void)?
+    var onAppearanceChanged: (() -> Void)?
     var onActionsChanged: (() -> Void)?
     var onPaletteChanged: (() -> Void)?
     var onSnapChanged: (() -> Void)?
@@ -117,8 +146,8 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         [sidebar, divider, detail, toolbar].forEach { root.addSubview($0); $0.translatesAutoresizingMaskIntoConstraints = false }
         [tint, scroll, add].forEach { sidebar.addSubview($0); $0.translatesAutoresizingMaskIntoConstraints = false }
 
-        outline.style = .sourceList
-        outline.selectionHighlightStyle = .regular
+        outline.style = .plain
+        outline.selectionHighlightStyle = .none
         outline.headerView = nil
         outline.backgroundColor = .clear
         outline.rowHeight = 24
@@ -126,6 +155,15 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         outline.indentationPerLevel = 14
         outline.floatsGroupRows = false
         outline.allowsEmptySelection = true
+        outline.allowsMultipleSelection = true
+        outline.copySelection = { [weak self] in
+            guard let self else { return false }
+            return self.copy(ids: self.selectedIDs)
+        }
+        outline.pasteSelection = { [weak self] in
+            guard let self else { return false }
+            return self.paste(into: self.insertionParent)
+        }
         outline.setAccessibilityLabel("Settings Sidebar")
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Actions"))
         column.resizingMask = .autoresizingMask
@@ -134,7 +172,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         outline.dataSource = self
         outline.delegate = self
-        outline.registerForDraggedTypes([Self.dragType])
+        outline.registerForDraggedTypes([Self.dragType, .fileURL, Self.archiveType])
         outline.setDraggingSourceOperationMask(.move, forLocal: true)
         let context = NSMenu()
         context.delegate = self
@@ -306,7 +344,24 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         outline.selectedRow < 0 ? nil : outline.item(atRow: outline.selectedRow) as? Node
     }
 
+    private var selectedIDs: Set<UUID> {
+        Set(outline.selectedRowIndexes.compactMap { row in
+            guard let node = outline.item(atRow: row) as? Node, case let .action(id) = node.content else { return nil }
+            return id
+        })
+    }
+
+    private var insertionParent: UUID? {
+        guard let node = selectedNode, case let .action(id) = node.content else { return nil }
+        return store.tree.action(id)?.kind.acceptsChildren == true ? id : store.tree.location(of: id)?.parent
+    }
+
     private func showSelection(rename: Bool = false) {
+        let selected = store.tree.selectedActions(selectedIDs)
+        if selected.count > 1 {
+            show(message(title: "\(selected.count) Actions Selected", body: "Control-click the selection to copy, export, or organize the actions."))
+            return
+        }
         if let node = selectedNode {
             switch node.content {
             case let .action(id):
@@ -419,7 +474,25 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         branch.submenu = examples
         menu.addItem(.separator())
         menu.addItem(branch)
+        menu.addItem(deletedMenu())
         return menu
+    }
+
+    private func deletedMenu() -> NSMenuItem {
+        let branch = NSMenuItem(title: "Recently Deleted", action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: branch.title)
+        for deletion in store.recentlyDeleted {
+            let entry = contextItem(deletion.action.title, #selector(restoreDeleted(_:)), deletion.id)
+            entry.image = NSImage(systemSymbolName: deletion.action.kind.symbol, accessibilityDescription: nil)
+            menu.addItem(entry)
+        }
+        if menu.items.isEmpty {
+            let empty = NSMenuItem(title: "No Recently Deleted Actions", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        }
+        branch.submenu = menu
+        return branch
     }
 
     private struct Addition {
@@ -429,11 +502,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     }
 
     @objc private func addMenu(_ sender: NSButton) {
-        var parent: UUID?
-        if let selectedNode, case let .action(id) = selectedNode.content {
-            parent = store.tree.action(id)?.kind.acceptsChildren == true ? id : store.tree.location(of: id)?.parent
-        }
-        actionMenu(parent: parent).popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
+        actionMenu(parent: insertionParent).popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
 
     @objc private func addAction(_ sender: NSMenuItem) {
@@ -448,27 +517,52 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        guard outline.clickedRow >= 0, let node = outline.item(atRow: outline.clickedRow) as? Node else { return }
-        switch node.content {
-        case let .action(id):
-            guard let action = store.tree.action(id), let location = store.tree.location(of: id) else { return }
-            if action.kind != .menuSeparator { menu.addItem(contextItem("Rename…", #selector(renameAction(_:)), id)) }
-            menu.addItem(contextItem("Duplicate", #selector(duplicateAction(_:)), id))
-            menu.addItem(contextItem("Wrap in Folder", #selector(wrapAction(_:)), id))
-            if location.parent != nil { menu.addItem(contextItem("Move Up One Level", #selector(extractAction(_:)), id)) }
+        let row = outline.clickedRow
+        let node: Node? = row < 0 ? nil : outline.item(atRow: row) as? Node
+        var parent: UUID?
+        if let node, case let .action(id) = node.content,
+           let action = store.tree.action(id), let location = store.tree.location(of: id) {
+            let ids: Set<UUID> = selectedIDs.contains(id) ? selectedIDs : [id]
+            let single = ids.count == 1
+            parent = single && action.kind.acceptsChildren ? id : location.parent
+            if single && action.kind != .menuSeparator {
+                menu.addItem(contextItem("Rename…", #selector(renameAction(_:)), id))
+            }
+            menu.addItem(transferItem("Duplicate", #selector(duplicateAction(_:)), ids))
+            menu.addItem(transferItem("Wrap in Folder", #selector(wrapAction(_:)), ids))
+            menu.addItem(transferItem("Copy", #selector(copyActions(_:)), ids))
+            menu.addItem(transferItem("Export…", #selector(exportActions(_:)), ids))
             menu.addItem(.separator())
-            menu.addItem(contextItem("Delete", #selector(deleteAction(_:)), id))
+            menu.addItem(transferItem("Delete", #selector(deleteAction(_:)), ids))
             menu.addItem(.separator())
-            let new = NSMenuItem(title: "New", action: nil, keyEquivalent: "")
-            new.submenu = actionMenu(parent: action.kind.acceptsChildren ? id : location.parent)
-            menu.addItem(new)
-        case .group:
-            let new = NSMenuItem(title: "New", action: nil, keyEquivalent: "")
-            new.submenu = actionMenu(parent: nil)
-            menu.addItem(new)
-        case .page:
-            break
+            if single, let outer = location.parent {
+                let extract = NSMenuItem(title: "Extract", action: nil, keyEquivalent: "")
+                let options = NSMenu(title: extract.title)
+                options.addItem(contextItem("Move Up One Level", #selector(extractAction(_:)), id))
+                if store.tree.location(of: outer)?.parent != nil {
+                    options.addItem(contextItem("Move to Top Level", #selector(extractToRoot(_:)), id))
+                }
+                extract.submenu = options
+                menu.addItem(extract)
+            }
         }
+        if pasteboardData() != nil {
+            let paste = NSMenuItem(title: "Paste", action: #selector(pasteActions(_:)), keyEquivalent: "")
+            paste.target = self
+            paste.representedObject = parent
+            menu.addItem(paste)
+        }
+        let new = NSMenuItem(title: "New", action: nil, keyEquivalent: "")
+        new.submenu = actionMenu(parent: parent)
+        menu.addItem(new)
+        if !store.recentlyDeleted.isEmpty { menu.addItem(deletedMenu()) }
+    }
+
+    private func transferItem(_ title: String, _ selector: Selector, _ ids: Set<UUID>) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+        item.target = self
+        item.representedObject = ids
+        return item
     }
 
     private func contextItem(_ title: String, _ selector: Selector, _ id: UUID) -> NSMenuItem {
@@ -487,23 +581,31 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     }
 
     @objc private func duplicateAction(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID,
-              let action = store.tree.action(id), let location = store.tree.location(of: id) else { return }
+        guard let ids = sender.representedObject as? Set<UUID> else { return }
         edit {
-            var copy = action.duplicated()
-            if copy.kind != .menuSeparator { copy.name += " Copy" }
-            try store.edit { try $0.add(copy, to: location.parent, at: location.index + 1) }
-            reload(selecting: copy.id)
+            let actions = store.tree.selectedActions(ids)
+            let selection = try store.edit { tree in
+                try actions.map { action -> UUID in
+                    guard let location = tree.location(of: action.id) else { throw ArchiveError.unavailable }
+                    var copy = action.duplicated()
+                    if copy.kind != .menuSeparator { copy.name += " Copy" }
+                    try tree.add(copy, to: location.parent, at: location.index + 1)
+                    return copy.id
+                }
+            }
+            reload(selecting: selection.first)
             onActionsChanged?()
         }
     }
 
     @objc private func wrapAction(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID, let location = store.tree.location(of: id) else { return }
+        guard let ids = sender.representedObject as? Set<UUID> else { return }
+        let actions = store.tree.selectedActions(ids)
+        guard let first = actions.first, let location = store.tree.location(of: first.id) else { return }
         edit {
             var folder = CustomAction(.folder)
             try store.edit { tree in
-                folder.children = [try tree.remove(id)]
+                folder.children = try actions.map { try tree.remove($0.id) }
                 try tree.add(folder, to: location.parent, at: location.index)
             }
             reload(selecting: folder.id)
@@ -522,23 +624,120 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         }
     }
 
-    @objc private func deleteAction(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID, let action = store.tree.action(id),
-              let location = store.tree.location(of: id) else { return }
-        let alert = NSAlert()
-        alert.messageText = "Delete “\(action.title)”?"
-        if !action.children.isEmpty { alert.informativeText = "This will also delete the actions inside it." }
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
-        guard let window else { return }
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertSecondButtonReturn else { return }
-            self.edit {
-                try self.store.edit { try $0.remove(id) }
-                self.reload(selecting: location.parent)
-                self.onActionsChanged?()
-            }
+    @objc private func extractToRoot(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        edit {
+            try store.edit { try $0.move(id, to: nil, at: nil) }
+            reload(selecting: id)
+            onActionsChanged?()
         }
+    }
+
+    @objc private func deleteAction(_ sender: NSMenuItem) {
+        guard let ids = sender.representedObject as? Set<UUID> else { return }
+        let actions = store.tree.selectedActions(ids)
+        guard let first = actions.first else { return }
+        let parent = store.tree.location(of: first.id)?.parent
+        edit {
+            try store.deleteActions(ids)
+            reload(selecting: parent)
+            onActionsChanged?()
+        }
+    }
+
+    @objc private func restoreDeleted(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        edit {
+            try store.restoreDeleted(id)
+            reload(selecting: id)
+            onActionsChanged?()
+        }
+    }
+
+    @objc private func copyActions(_ sender: NSMenuItem) {
+        guard let ids = sender.representedObject as? Set<UUID> else { return }
+        _ = copy(ids: ids)
+    }
+
+    private func copy(ids: Set<UUID>) -> Bool {
+        guard !ids.isEmpty else { return false }
+        return edit {
+            let actions = store.tree.selectedActions(ids)
+            let data = try ActionArchive(actions: actions).encoded()
+            let item = NSPasteboardItem()
+            item.setData(data, forType: Self.archiveType)
+            item.setString(String(decoding: data, as: UTF8.self), forType: .string)
+            NSPasteboard.general.clearContents()
+            guard NSPasteboard.general.writeObjects([item]) else { throw ArchiveError.unavailable }
+        }
+    }
+
+    @objc private func pasteActions(_ sender: NSMenuItem) {
+        _ = paste(into: sender.representedObject as? UUID)
+    }
+
+    private func paste(into parent: UUID?) -> Bool {
+        guard let data = pasteboardData() else { return false }
+        return edit { try insert(ActionArchive.decode(data).actions, into: parent) }
+    }
+
+    private func pasteboardData() -> Data? {
+        if let data = NSPasteboard.general.data(forType: Self.archiveType) { return data }
+        guard let text = NSPasteboard.general.string(forType: .string), text.contains(ActionArchive.typeIdentifier) else { return nil }
+        return Data(text.utf8)
+    }
+
+    @objc private func exportActions(_ sender: NSMenuItem) {
+        guard let ids = sender.representedObject as? Set<UUID>, let window else { return }
+        let actions = store.tree.selectedActions(ids)
+        guard let first = actions.first else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [Self.fileType]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = actions.count == 1 ? first.title : "Zoomer Actions"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            self.edit { try ActionArchive(actions: actions).encoded().write(to: url, options: .atomic) }
+        }
+    }
+
+    @objc func showImportPanel() {
+        showWindow(nil)
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [Self.fileType]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let self else { return }
+            self.importActionFiles(panel.urls, into: self.insertionParent)
+        }
+    }
+
+    func importActionFiles(_ urls: [URL]) {
+        showWindow(nil)
+        importActionFiles(urls, into: nil)
+    }
+
+    @discardableResult
+    private func importActionFiles(_ urls: [URL], into parent: UUID?, at index: Int? = nil) -> Bool {
+        edit {
+            let actions = try urls.flatMap { url in
+                guard url.pathExtension.caseInsensitiveCompare(ActionArchive.fileExtension) == .orderedSame
+                else { throw ArchiveError.invalidFile }
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let data = try handle.read(upToCount: ActionArchive.maximumSize + 1) ?? Data()
+                return try ActionArchive.decode(data).actions
+            }
+            try insert(actions, into: parent, at: index)
+        }
+    }
+
+    private func insert(_ actions: [CustomAction], into parent: UUID?, at index: Int? = nil) throws {
+        let ids = try store.importActions(actions, into: parent, at: index)
+        reload(selecting: ids.first, reveal: parent)
+        onActionsChanged?()
     }
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
@@ -562,8 +761,29 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         return (id, parent, index == NSOutlineViewDropOnItemIndex ? nil : index)
     }
 
+    private func droppedFiles(_ info: NSDraggingInfo) -> [URL] {
+        let allowed: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: allowed) as? [URL] ?? []
+        return urls.filter { $0.pathExtension.caseInsensitiveCompare(ActionArchive.fileExtension) == .orderedSame }
+    }
+
+    private func importDestination(_ item: Any?, index: Int) -> (parent: UUID?, position: Int?)? {
+        let position = index == NSOutlineViewDropOnItemIndex ? nil : index
+        guard let node = item as? Node else { return (nil, nil) }
+        switch node.content {
+        case .group: return (nil, position)
+        case .page: return (nil, nil)
+        case let .action(id):
+            if store.tree.action(id)?.kind.acceptsChildren == true { return (id, position) }
+            guard let location = store.tree.location(of: id) else { return nil }
+            return (location.parent, location.index + 1)
+        }
+    }
+
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo,
                      proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        if importDestination(item, index: index) != nil,
+           (!droppedFiles(info).isEmpty || info.draggingPasteboard.data(forType: Self.archiveType) != nil) { return .copy }
         if item == nil, index >= pages.count, drop(info, on: group, index: NSOutlineViewDropOnItemIndex) != nil {
             outlineView.setDropItem(group, dropChildIndex: NSOutlineViewDropOnItemIndex)
             return .move
@@ -573,6 +793,13 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo,
                      item: Any?, childIndex index: Int) -> Bool {
+        if let destination = importDestination(item, index: index) {
+            let files = droppedFiles(info)
+            if !files.isEmpty { return importActionFiles(files, into: destination.parent, at: destination.position) }
+            if let data = info.draggingPasteboard.data(forType: Self.archiveType) {
+                return edit { try insert(ActionArchive.decode(data).actions, into: destination.parent, at: destination.position) }
+            }
+        }
         guard let (id, parent, position) = drop(info, on: item, index: index) else { return false }
         return edit {
             try store.edit { try $0.move(id, to: parent, at: position) }
@@ -602,11 +829,15 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
 
     @objc private func showOptions(_ sender: NSButton) {
         let menu = NSMenu()
+        let importItem = NSMenuItem(title: "Import Actions…", action: #selector(showImportPanel), keyEquivalent: "")
+        importItem.target = self
+        menu.addItem(importItem)
         let item = NSMenuItem(title: "Permissions…", action: #selector(openPermissions), keyEquivalent: "")
         item.target = self
         menu.addItem(item)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
+
 
     @objc private func openPermissions() { onPermissions?() }
 }

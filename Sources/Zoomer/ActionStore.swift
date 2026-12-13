@@ -12,6 +12,13 @@ struct ActionTree: Codable, Equatable {
         Self.find(id, in: roots)
     }
 
+    func selectedActions(_ ids: Set<UUID>) -> [CustomAction] {
+        func visit(_ actions: [CustomAction]) -> [CustomAction] {
+            actions.flatMap { ids.contains($0.id) ? [$0] : visit($0.children) }
+        }
+        return visit(roots)
+    }
+
     func location(of id: UUID) -> Location? {
         Self.location(of: id, in: roots, parent: nil)
     }
@@ -121,6 +128,9 @@ final class ActionStore {
         let palette: PaletteSettings?
         let snap: SnapSettings?
         let input: InputPreferences?
+        let appearance: AppearanceSettings?
+        let deleted: [DeletedAction]?
+        let installedPresets: Bool?
     }
 
     private struct VersionHeader: Decodable { let version: Int }
@@ -130,14 +140,17 @@ final class ActionStore {
     private(set) var palette = PaletteSettings()
     private(set) var snap = SnapSettings()
     private(set) var input = InputPreferences()
+    private(set) var appearance = AppearanceSettings()
+    private(set) var recentlyDeleted: [DeletedAction] = []
+    private var installedPresets = false
     private(set) var loadError: Error?
 
     convenience init() {
         let applicationSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        self.init(fileURL: applicationSupport.appendingPathComponent("Zoomer/Actions.json"))
+        self.init(fileURL: applicationSupport.appendingPathComponent("Zoomer/Actions.json"), installPresets: true)
     }
 
-    init(fileURL: URL) {
+    init(fileURL: URL, installPresets: Bool = false) {
         self.fileURL = fileURL
         do {
             let data = try Data(contentsOf: fileURL)
@@ -156,10 +169,25 @@ final class ActionStore {
             snapPreferences.removeMissingActions { document.tree.action($0) != nil }
             snap = snapPreferences
             input = document.input ?? InputPreferences()
+            appearance = document.appearance ?? AppearanceSettings()
+            recentlyDeleted = document.deleted ?? []
+            installedPresets = document.installedPresets ?? false
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // Start with an empty library on first launch.
         } catch {
             loadError = ActionStoreError.unreadableFile(fileURL, error)
+        }
+        if installPresets, loadError == nil, !installedPresets {
+            do {
+                var candidate = tree
+                let existing = Set(tree.roots.map { $0.title })
+                for action in PresetLibrary.makeActions() where !existing.contains(action.title) {
+                    try candidate.add(action)
+                }
+                try save(tree: candidate, palette: palette, snap: snap, installedPresets: true)
+            } catch {
+                loadError = error
+            }
         }
     }
 
@@ -203,12 +231,118 @@ final class ActionStore {
         try save(tree: tree, palette: palette, snap: snap, input: candidate)
     }
 
+    func editAppearance(_ edit: (inout AppearanceSettings) -> Void) throws {
+        if let loadError { throw loadError }
+        var candidate = appearance
+        edit(&candidate)
+        guard candidate != appearance else { return }
+        try save(tree: tree, palette: palette, snap: snap, appearance: candidate)
+    }
+
+    func importActions(_ actions: [CustomAction], into parent: UUID? = nil, at index: Int? = nil) throws -> [UUID] {
+        var occupied = Set<String>()
+        func register(_ actions: [CustomAction]) {
+            for action in actions {
+                if let key = shortcutKey(action.shortcut) { occupied.insert(key) }
+                register(action.children)
+            }
+        }
+        register(tree.roots)
+        func copy(_ action: CustomAction) -> CustomAction {
+            var result = action
+            result.id = UUID()
+            if let key = shortcutKey(action.shortcut), !occupied.insert(key).inserted { result.shortcut = nil }
+            result.children = action.children.map(copy)
+            return result
+        }
+        let fresh = actions.map(copy)
+        return try edit { tree in
+            for (offset, action) in fresh.enumerated() {
+                try tree.add(action, to: parent, at: index.map { $0 + offset })
+            }
+            return fresh.map(\.id)
+        }
+    }
+
+    private func shortcutKey(_ shortcut: ActionShortcut?) -> String? {
+        switch shortcut {
+        case let .key(key): return "key:" + key.lowercased()
+        case let .hotKey(key, modifiers):
+            return Set(modifiers).map(\.rawValue).sorted().joined(separator: "+") + ":" + key.lowercased()
+        case nil: return nil
+        }
+    }
+
+    func deleteActions(_ ids: Set<UUID>) throws {
+        if let loadError { throw loadError }
+        let actions = tree.selectedActions(ids)
+        guard !actions.isEmpty else { throw ArchiveError.unavailable }
+        var candidate = tree
+        var removed: [DeletedAction] = []
+        for action in actions {
+            guard let location = tree.location(of: action.id) else { throw ArchiveError.unavailable }
+            _ = try candidate.remove(action.id)
+            let oldPalette = palette.slots.filter { _, slot in
+                if case let .action(id) = slot { return contains(id, in: action) }
+                return false
+            }
+            let oldSnap = snap.assignments.filter { _, assignment in
+                if case let .action(id) = assignment { return contains(id, in: action) }
+                return false
+            }
+            let siblings = location.parent.flatMap { tree.action($0)?.children } ?? tree.roots
+            let previousSibling = siblings.indices.contains(location.index - 1) ? siblings[location.index - 1].id : nil
+            let nextSibling = siblings.indices.contains(location.index + 1) ? siblings[location.index + 1].id : nil
+            removed.append(DeletedAction(action: action, parent: location.parent, index: location.index,
+                                         previousSibling: previousSibling, nextSibling: nextSibling,
+                                         palette: oldPalette, snap: oldSnap))
+        }
+        var newPalette = palette
+        newPalette.removeMissingActions { candidate.action($0) != nil }
+        var newSnap = snap
+        newSnap.removeMissingActions { candidate.action($0) != nil }
+        try save(tree: candidate, palette: newPalette, snap: newSnap, deleted: removed + recentlyDeleted)
+    }
+
+    func restoreDeleted(_ id: UUID) throws {
+        if let loadError { throw loadError }
+        guard let record = recentlyDeleted.first(where: { $0.id == id }) else { throw ArchiveError.unavailable }
+        var candidate = tree
+        let parent = record.parent.flatMap { candidate.action($0)?.kind.acceptsChildren == true ? $0 : nil }
+        let next = record.nextSibling.flatMap { candidate.location(of: $0) }
+        let previous = record.previousSibling.flatMap { candidate.location(of: $0) }
+        let index: Int
+        if let next, next.parent == parent { index = next.index }
+        else if let previous, previous.parent == parent { index = previous.index + 1 }
+        else { index = record.index }
+        try candidate.add(record.action, to: parent, at: index)
+        try candidate.validate()
+        var newPalette = palette
+        for (index, slot) in record.palette where newPalette.slots[index] == nil {
+            try? newPalette.assign(slot, at: index)
+        }
+        var newSnap = snap
+        for (zone, action) in record.snap where newSnap.assignments[zone] == nil {
+            newSnap.assignments[zone] = action
+        }
+        try save(tree: candidate, palette: newPalette, snap: newSnap, deleted: recentlyDeleted.filter { $0.id != id })
+    }
+
+    private func contains(_ id: UUID, in node: CustomAction) -> Bool {
+        node.id == id || node.children.contains { contains(id, in: $0) }
+    }
+
     private func save(tree: ActionTree, palette: PaletteSettings, snap: SnapSettings,
-                      input newInput: InputPreferences? = nil) throws {
+                      input newInput: InputPreferences? = nil, appearance newAppearance: AppearanceSettings? = nil,
+                      deleted newDeleted: [DeletedAction]? = nil, installedPresets newInstalledPresets: Bool? = nil) throws {
         let input = newInput ?? self.input
+        let appearance = newAppearance ?? self.appearance
+        let deleted = newDeleted ?? recentlyDeleted
+        let installedPresets = newInstalledPresets ?? self.installedPresets
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(Document(version: 1, tree: tree, palette: palette, snap: snap, input: input))
+        let data = try encoder.encode(Document(version: 1, tree: tree, palette: palette, snap: snap, input: input,
+                                               appearance: appearance, deleted: deleted, installedPresets: installedPresets))
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)
@@ -216,5 +350,8 @@ final class ActionStore {
         self.palette = palette
         self.snap = snap
         self.input = input
+        self.appearance = appearance
+        self.recentlyDeleted = deleted
+        self.installedPresets = installedPresets
     }
 }

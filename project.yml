@@ -12,6 +12,23 @@ targets:
     type: application
     platform: macOS
     sources: [Sources/Zoomer]
+    info:
+      path: Zoomer-Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSUIElement: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Zoomer Actions
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.zoomer.windowmanager.actions]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.zoomer.windowmanager.actions
+            UTTypeDescription: Zoomer action library
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [zoomer]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zoomer.windowmanager
@@ -19,8 +36,8 @@ targets:
         INFOPLIST_KEY_LSUIElement: YES
         ENABLE_APP_SANDBOX: NO
         ENABLE_HARDENED_RUNTIME: YES
-        MARKETING_VERSION: "0.6.0"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "8"
   ZoomerTests:
     type: bundle.unit-test
     platform: macOS
