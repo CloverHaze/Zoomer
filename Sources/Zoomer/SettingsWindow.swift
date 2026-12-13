@@ -91,6 +91,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     private var reloading = false
     private var hosted: NSView?
     var onPermissions: (() -> Void)?
+    var onShowAppearance: (() -> Void)?
     var onAppearanceChanged: (() -> Void)?
     var onActionsChanged: (() -> Void)?
     var onPaletteChanged: (() -> Void)?
@@ -829,6 +830,9 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
 
     @objc private func showOptions(_ sender: NSButton) {
         let menu = NSMenu()
+        let appearance = NSMenuItem(title: "Appearance…", action: #selector(openAppearance), keyEquivalent: "")
+        appearance.target = self
+        menu.addItem(appearance)
         let importItem = NSMenuItem(title: "Import Actions…", action: #selector(showImportPanel), keyEquivalent: "")
         importItem.target = self
         menu.addItem(importItem)
@@ -838,6 +842,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
 
+    @objc private func openAppearance() { onShowAppearance?() }
 
     @objc private func openPermissions() { onPermissions?() }
 }

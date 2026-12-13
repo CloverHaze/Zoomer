@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="102" x2="0" y2="922" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".56" stop-color="#f9fbff"/>
+      <stop offset="1" stop-color="#e9eef9"/>
+    </linearGradient>
+    <linearGradient id="border" x1="0" y1="102" x2="0" y2="922" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".62" stop-color="#e7edf8"/>
+      <stop offset="1" stop-color="#d2dbef"/>
+    </linearGradient>
+    <linearGradient id="upper" x1="250" y1="246" x2="765" y2="357" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b4e22b"/>
+      <stop offset=".18" stop-color="#f6df2c"/>
+      <stop offset=".51" stop-color="#ffa92c"/>
+      <stop offset="1" stop-color="#fa6525"/>
+    </linearGradient>
+    <linearGradient id="diagonal" x1="731" y1="335" x2="293" y2="717" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff7734"/>
+      <stop offset=".41" stop-color="#fb4c74"/>
+      <stop offset=".78" stop-color="#d535a2"/>
+      <stop offset="1" stop-color="#872b9f"/>
+    </linearGradient>
+    <linearGradient id="lower" x1="264" y1="691" x2="766" y2="767" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#653dd3"/>
+      <stop offset=".53" stop-color="#4168eb"/>
+      <stop offset=".86" stop-color="#208bea"/>
+      <stop offset="1" stop-color="#14a4e6"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="260" y1="698" x2="764" y2="698" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#c996ff" stop-opacity=".05"/>
+      <stop offset=".54" stop-color="#a0c3ff" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#caf3ff" stop-opacity=".44"/>
+    </linearGradient>
+  </defs>
+  <rect x="97" y="123" width="830" height="830" rx="203" fill="#292a56" opacity=".08"/>
+  <rect x="105" y="117" width="814" height="824" rx="197" fill="#30345c" opacity=".12"/>
+  <rect x="104" y="103" width="816" height="816" rx="198" fill="url(#tile)" stroke="url(#border)" stroke-width="4"/>
+  <path fill="#393076" opacity=".10" transform="translate(0 11)" d="M274 248h470q24 0 24 24v60q0 19-14 33L439 660h305q24 0 24 24v67q0 25-25 25H276q-24 0-24-25v-63q0-19 15-33l310-292H275q-23 0-23-23v-68q0-24 22-24Z"/>
+  <path fill="url(#lower)" d="M270 660h474q24 0 24 24v67q0 25-25 25H276q-24 0-24-25v-63q0-17 12-26 3-2 6-2Z"/>
+  <path fill="url(#diagonal)" d="M577 363l109-86 71-12q11 3 11 15v52q0 19-14 33L439 660l-134 55-53 17v-44q0-19 15-33Z"/>
+  <path fill="url(#upper)" d="M274 248h470q24 0 24 24v60q0 19-14 33l-14 13q2-15-15-15H275q-23 0-23-23v-68q0-24 22-24Z"/>
+  <path fill="#ffffff" opacity=".25" d="M275 255h467q16 0 19 15H278q-10 0-18 6v-5q0-16 15-16Z"/>
+  <path fill="#bc372c" opacity=".25" d="M576 363h149q17 0 15 15l-25 23-147-30Z"/>
+  <path fill="url(#edge)" d="M439 660h305q18 0 22 13H424Z"/>
+  <path fill="#30327d" opacity=".21" d="M252 716l187-56-39 22-148 63Z"/>
+</svg>

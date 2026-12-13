@@ -43,6 +43,7 @@ final class SnapController: NSObject {
     private var generation = 0
     private var snapped: [AXUIElement: Arrangement] = [:]
 
+    var onPlacement: ((SnapDropTarget, AXUIElement, CGRect, @escaping (Bool) -> Void) -> Void)?
     var previewAction: ((CustomAction, CGRect, WindowDisplay) -> SnapDropTarget?)?
     var onAction: ((CustomAction, AXUIElement, CGRect) -> Void)?
     var onFolder: (([CustomAction], AXUIElement, CGRect) -> Void)?
@@ -112,6 +113,7 @@ final class SnapController: NSObject {
               let window = try? engine.windowForMoveGesture(at: point),
               let frame = try? engine.frame(of: window), frame.insetBy(dx: -4, dy: -4).contains(point) else { return }
         if let previous = snapped[window], !SnapGeometry.approximatelyEqual(previous.to, frame) { snapped[window] = nil }
+        engine.interruptAnimation(for: window)
         installKeyMonitor()
         let previous = settings.restoreOnDrag ? snapped[window]?.from : nil
         drag = Drag(window: window, startPoint: point, startFrame: frame, restoreFrame: previous)
@@ -261,12 +263,8 @@ final class SnapController: NSObject {
             guard let self, self.generation == id else { return }
             switch drop {
             case let .target(target):
-                do {
-                    try self.engine.setFrame(target.frame, for: state.window, inside: target.bounds,
-                                             previousFrame: original)
-                    self.recordSnap(state.window, from: original)
-                } catch {
-                    NSSound.beep()
+                self.onPlacement?(target, state.window, original) { [weak self] succeeded in
+                    if succeeded { self?.recordSnap(state.window, from: original) }
                 }
             case let .action(action):
                 self.onAction?(action, state.window, original)

@@ -76,3 +76,15 @@ An assigned single key works inside the controller. Assigned hotkeys work global
 - Choose **Use Grid** from the menu bar or press **G** in the keyboard controller. Click a cell or drag across several cells to move and resize the active window. **Esc** cancels. A custom Use Grid action can use different column and row counts on landscape and portrait displays.
 - Add a **Chain** in Settings and drag actions into it. Combined chains apply consecutive move and resize steps in one window change. Loop chains advance by one action after each successful invocation, with independent positions per window or one shared position. **+ → Example Chains** contains a combined move-and-resize example and a thirds loop.
 - For a **Layout**, capture an arrangement and choose **Apply** in Settings. Run the layout to restore the arrangement. App-specific layouts match by app and window title, with an index fallback. Any-window layouts use the active window first and the most recently focused available windows next. The layout editor controls display scaling and which overlapping windows are included.
+
+## Sharing and recovering actions
+
+The custom action library includes examples for tiling, quarters, grid sizes, sizing, layouts, and chains. To share actions, select them in Settings, Control-click, and choose **Export…**. Zoomer writes a JSON file with the `.zoomer` extension. Open or drag a `.zoomer` file into Settings, or choose **Import Actions…** from the Zoomer menu. Copy and paste actions from the Settings sidebar with **⌘C** and **⌘V**. Open **+ → Recently Deleted** to restore a removed action.
+
+## Appearance
+
+Open **Settings… → gear → Appearance…** to choose the menu bar, Dock, both, or background mode. If Zoomer is running in the background, open it from Applications to return to Settings. Zoomer follows the system’s light and dark appearance. Window moves and resizes use a short animation by default, with an Appearance switch that controls it. Zoomer also respects macOS Reduce Motion.
+
+## macOS verification
+
+Use a regular Finder, Safari, TextEdit, or Terminal window. Check region selection from the green button, edge snapping and drag-to-revert, modifier-based move and resize, the keyboard controller, full-screen grid, chains, and multi-window layout restore. Check the action-library workflow by exporting a folder, importing the file, and restoring a deleted action. See the [visual review](docs/visual-review.md) for the screenshot comparison.

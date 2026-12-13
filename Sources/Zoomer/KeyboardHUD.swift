@@ -42,9 +42,10 @@ final class KeyboardHUD: NSPanel {
                         direction("arrow.left")
                         ZStack {
                             RoundedRectangle(cornerRadius: 22).fill(.regularMaterial)
-                            Image(systemName: "rectangle.split.2x1")
-                                .font(.system(size: 47, weight: .semibold))
-                                .foregroundStyle(Color(red: 0.49, green: 0.28, blue: 0.58))
+                            Image("ZoomerMark")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 82, height: 82)
                         }
                         .frame(width: 105, height: 105)
                         direction("arrow.right")

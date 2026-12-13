@@ -37,12 +37,23 @@ enum WindowEngineError: LocalizedError {
 }
 
 @MainActor
-final class WindowEngine {
+final class WindowEngine: NSObject {
     private struct History {
         var frames: [CGRect]
         var lastUsed: UInt64
     }
 
+    private struct Animation {
+        let timer: Timer
+        let original: CGRect
+        let historyFrame: CGRect
+        let target: CGRect
+        let bounds: CGRect
+        let started: TimeInterval
+        let complete: (Result<Bool, Error>) -> Void
+    }
+
+    private var animations: [AXUIElement: Animation] = [:]
     private var history: [AXUIElement: History] = [:]
     private var revision: UInt64 = 0
     private var recentWindows: [AXUIElement] = []
@@ -294,9 +305,66 @@ final class WindowEngine {
 
     func setFrame(_ target: CGRect, for window: AXUIElement, inside bounds: CGRect? = nil,
                   previousFrame: CGRect? = nil, recordHistory: Bool = true) throws {
+        interruptAnimation(for: window)
         let original = try frame(of: eligibleWindow(window))
         let result = try apply(target, to: window, from: original, inside: bounds)
         if recordHistory, result != original { remember(previousFrame ?? original, for: window) }
+    }
+
+    func animate(_ target: CGRect, for window: AXUIElement, inside bounds: CGRect,
+                 previousFrame: CGRect? = nil, complete: @escaping (Result<Bool, Error>) -> Void) throws {
+        interruptAnimation(for: window)
+        let original = try frame(of: eligibleWindow(window))
+        guard original != target else { complete(.success(true)); return }
+        let timer = Timer(timeInterval: 1.0 / 60, target: self, selector: #selector(animationTick(_:)),
+                          userInfo: window, repeats: true)
+        timer.tolerance = 0.002
+        animations[window] = Animation(timer: timer, original: original, historyFrame: previousFrame ?? original,
+                                       target: target, bounds: bounds, started: ProcessInfo.processInfo.systemUptime,
+                                       complete: complete)
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    @objc private func animationTick(_ timer: Timer) {
+        guard let window = axElement(timer.userInfo as CFTypeRef?),
+              let animation = animations[window], animation.timer === timer else { return }
+        let progress = (ProcessInfo.processInfo.systemUptime - animation.started) / WindowAnimation.duration
+        if progress >= 1 {
+            finishAnimation(for: window, target: animation.target, bounds: animation.bounds)
+            return
+        }
+        guard let current = try? frame(of: window) else { return }
+        let step = WindowAnimation.frame(from: animation.original, to: animation.target, progress: progress)
+        _ = try? apply(step, to: window, from: current, inside: nil)
+    }
+
+    private func finishAnimation(for window: AXUIElement, target: CGRect, bounds: CGRect) {
+        guard let animation = animations.removeValue(forKey: window) else { return }
+        animation.timer.invalidate()
+        do {
+            let current = try frame(of: eligibleWindow(window))
+            let actual = try apply(target, to: window, from: current, inside: bounds)
+            if actual != animation.original { remember(animation.historyFrame, for: window) }
+            animation.complete(.success(true))
+        } catch {
+            if let actual = try? frame(of: window), actual != animation.original {
+                remember(animation.historyFrame, for: window)
+                // Some apps reached their size limit during interpolation.
+                if let error = error as? WindowEngineError, case .refused = error { animation.complete(.success(true)); return }
+            }
+            animation.complete(.failure(error))
+        }
+    }
+
+    func interruptAnimation(for window: AXUIElement) {
+        guard let animation = animations.removeValue(forKey: window) else { return }
+        animation.timer.invalidate()
+        if let actual = try? frame(of: window), actual != animation.original { remember(animation.historyFrame, for: window) }
+        animation.complete(.success(false))
+    }
+
+    func stopAnimations() {
+        for window in Array(animations.keys) { interruptAnimation(for: window) }
     }
 
     func recordGesture(from original: CGRect, for window: AXUIElement) {
@@ -304,11 +372,13 @@ final class WindowEngine {
     }
 
     func setHoverFrame(_ target: CGRect, for window: AXUIElement, fixedCorner: CGPoint) throws {
+        interruptAnimation(for: window)
         let original = try frame(of: eligibleWindow(window))
         _ = try apply(target, to: window, from: original, inside: nil, fixedCorner: fixedCorner)
     }
 
     func revert(_ window: AXUIElement) throws {
+        interruptAnimation(for: window)
         let original = try frame(of: eligibleWindow(window))
         guard var entry = history[window], let saved = entry.frames.last else {
             throw WindowEngineError.noHistory

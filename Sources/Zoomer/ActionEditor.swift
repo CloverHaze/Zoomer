@@ -12,6 +12,7 @@ struct ActionEditor: View {
         @Published var shortcutKey: String
         @Published var modifiers: Set<ShortcutModifier>
         @Published var error: String?
+        @Published var displayTarget: UInt32?
 
         init(action: CustomAction) {
             draft = action
@@ -95,7 +96,32 @@ struct ActionEditor: View {
             if let captureWindowSize {
                 Button("Use Active Window Size") { captureSize(from: captureWindowSize) }
             }
-        case let .moveAndResize(region):
+        case let .moveAndResize(base):
+            let targets = state.draft.regionTargets ?? []
+            let region = targets.first(where: { $0.id == state.displayTarget })?.region ?? base
+            HStack {
+                Picker("Display target", selection: $state.displayTarget) {
+                    Text("None").tag(Optional<UInt32>.none)
+                    ForEach(targets) { Text($0.name).tag(Optional($0.id)) }
+                }
+                Menu {
+                    ForEach(availableDisplays, id: \.id) { display in
+                        Button(display.name) { addDisplayTarget(display, initial: base) }
+                    }
+                    if availableDisplays.isEmpty { Text("No displays available") }
+                } label: {
+                    Image(systemName: "plus").accessibilityLabel("Add display target")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                if let target = state.displayTarget {
+                    Button { removeDisplayTarget(target) } label: {
+                        Image(systemName: "minus").accessibilityLabel("Remove display target")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            RegionEditor(region: region, onChange: updateRegion)
             percentageField("Left", region: region, component: \.origin.x, minimum: 0, maximum: 1 - region.width)
             percentageField("Top", region: region, component: \.origin.y, minimum: 0, maximum: 1 - region.height)
             percentageField("Width", region: region, component: \.size.width, minimum: 0.01, maximum: 1 - region.minX)
@@ -251,8 +277,41 @@ struct ActionEditor: View {
             guard $0.isFinite else { return }
             var updated = region
             updated[keyPath: component] = min(max($0 / 100, minimum), max(minimum, maximum))
-            state.draft.configuration = .moveAndResize(region: updated)
+            updateRegion(updated)
         }), format: .number.precision(.fractionLength(0...2)))
+    }
+
+    private var availableDisplays: [(id: UInt32, name: String)] {
+        NSScreen.screens.compactMap { screen in
+            let key = NSDeviceDescriptionKey("NSScreenNumber")
+            guard let number = screen.deviceDescription[key] as? NSNumber else { return nil }
+            return (number.uint32Value, screen.localizedName)
+        }
+    }
+
+    private func addDisplayTarget(_ display: (id: UInt32, name: String), initial region: CGRect) {
+        var targets = state.draft.regionTargets ?? []
+        if !targets.contains(where: { $0.id == display.id }) {
+            targets.append(RegionTarget(id: display.id, name: display.name, region: region))
+            state.draft.regionTargets = targets
+        }
+        state.displayTarget = display.id
+    }
+
+    private func removeDisplayTarget(_ id: UInt32) {
+        let remaining = state.draft.regionTargets?.filter { $0.id != id } ?? []
+        state.draft.regionTargets = remaining.isEmpty ? nil : remaining
+        state.displayTarget = nil
+    }
+
+    private func updateRegion(_ region: CGRect) {
+        if let id = state.displayTarget, var targets = state.draft.regionTargets,
+           let index = targets.firstIndex(where: { $0.id == id }) {
+            targets[index].region = region
+            state.draft.regionTargets = targets
+        } else {
+            state.draft.configuration = .moveAndResize(region: region)
+        }
     }
 
     private func layoutBinding<Value>(_ layout: SavedLayout, _ path: WritableKeyPath<SavedLayout, Value>) -> Binding<Value> {

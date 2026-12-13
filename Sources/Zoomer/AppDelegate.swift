@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case zone(columns: Int, rows: Int, x: Int, y: Int)
         case move(dx: CGFloat, dy: CGFloat)
         case resize(factor: CGFloat)
-        case fixedSize(CGSize), region(CGRect), edge(WindowAnchor), display(DisplayDirection)
+        case fixedSize(CGSize), region(CGRect, targets: [RegionTarget] = []), edge(WindowAnchor), display(DisplayDirection)
         case custom(CustomAction)
     }
 
@@ -33,11 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.onRegion = { [weak self] region, window in self?.run(.region(region), on: window) }
         controller.onScreenRegion = { [weak self] target, window in
             guard let self else { return }
-            do {
-                try self.engine.setFrame(target.frame, for: window, inside: target.bounds)
-            } catch {
-                self.showWindowActionError(error)
-            }
+            self.place(target, on: window)
         }
         controller.makeMenu = { [weak self] actions, select in
             let menu = NSMenu()
@@ -48,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }()
     private lazy var snap: SnapController = {
         let controller = SnapController(engine: engine, store: store)
+        controller.onPlacement = { [weak self] target, window, original, complete in
+            self?.place(target, on: window, previousFrame: original, complete: complete)
+        }
         controller.previewAction = { [weak self] action, frame, display in
             guard let self, let operation = self.operation(for: action) else { return nil }
             return try? self.placement(for: operation, current: frame, display: display)
@@ -88,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var settings: SettingsWindow = {
         let controller = SettingsWindow(store: store)
         controller.onPermissions = { [weak self] in self?.showPermissions() }
+        controller.onShowAppearance = { [weak self] in self?.showAppearance() }
         controller.onActionsChanged = { [weak self] in
             self?.refreshMenu()
             self?.palette.reset()
@@ -112,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private lazy var permissions = PermissionsWindow()
+    private lazy var appearanceWindow = AppearanceWindow(store: store) { [weak self] in
+        self?.applyAppearance()
+    }
     private var targetApplication: NSRunningApplication?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -119,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image?.isTemplate = true
         statusItem.button?.toolTip = "Zoomer"
         refreshMenu()
+        applyAppearance()
         palette.start()
         snap.start()
         keyboard.start()
@@ -128,7 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(focusTimer, forMode: .common)
         self.focusTimer = focusTimer
         trackFocus()
-        if PermissionsWindow.needsSetup { permissions.showWindow(nil) }
+        if PermissionsWindow.needsSetup {
+            permissions.showWindow(nil)
+        } else if store.appearance.presentation == .background {
+            showSettings()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -138,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keyboard.stop()
         focusTimer?.invalidate()
         focusTimer = nil
+        engine.stopAnimations()
     }
 
     @objc private func trackFocus() { engine.recordFocusedWindow() }
@@ -151,10 +160,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.importActionFiles(urls)
     }
 
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { makeMenu() }
+
+    private func applyAppearance() {
+        let appearance = store.appearance
+        if !appearance.animateWindows { engine.stopAnimations() }
+        statusItem.isVisible = appearance.presentation.showsMenuBar
+        NSApp.mainMenu = applicationMenu()
+        NSApp.setActivationPolicy(appearance.presentation.showsDock ? .regular : .accessory)
+    }
+
+    private func applicationMenu() -> NSMenu {
+        let root = NSMenu()
+        let app = NSMenuItem()
+        let menu = NSMenu(title: "Zoomer")
+        menu.addItem(commandItem("Settings…", #selector(showSettings), key: ","))
+        menu.addItem(commandItem("Appearance…", #selector(showAppearance)))
+        menu.addItem(commandItem("Import Actions…", #selector(showImport)))
+        menu.addItem(commandItem("Permissions…", #selector(showPermissions)))
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit Zoomer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApp
+        menu.addItem(quit)
+        app.submenu = menu
+        root.addItem(app)
+        let edit = NSMenuItem()
+        let edits = NSMenu(title: "Edit")
+        edits.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        edits.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        edits.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        edits.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        edit.submenu = edits
+        root.addItem(edit)
+        return root
+    }
+
+    private func commandItem(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: selector, keyEquivalent: key)
+        item.target = self
+        return item
+    }
+
     private func refreshMenu() { statusItem.menu = makeMenu() }
 
     func menuWillOpen(_ menu: NSMenu) {
         targetApplication = NSWorkspace.shared.frontmostApplication
+        if targetApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier { targetApplication = nil }
     }
 
     private func makeMenu() -> NSMenu {
@@ -190,9 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
-        let importItem = NSMenuItem(title: "Import Actions…", action: #selector(showImport), keyEquivalent: "")
-        importItem.target = self
-        menu.addItem(importItem)
+        menu.addItem(commandItem("Import Actions…", #selector(showImport)))
         let permissionItem = NSMenuItem(title: "Permissions…", action: #selector(showPermissions), keyEquivalent: "")
         permissionItem.target = self
         menu.addItem(permissionItem)
@@ -242,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch action.configuration {
         case let .move(dx, dy): return .move(dx: CGFloat(dx), dy: CGFloat(dy))
         case let .resize(width, height): return .fixedSize(CGSize(width: width, height: height))
-        case let .moveAndResize(region): return .region(region)
+        case let .moveAndResize(region): return .region(region, targets: action.regionTargets ?? [])
         case let .moveToEdge(anchor): return .edge(anchor)
         case let .moveToDisplay(direction): return .display(direction)
         case .center: return .center
@@ -272,9 +321,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    @objc private func showImport() { settings.showImportPanel() }
-
     @objc private func showSettings() { settings.showWindow(nil) }
+
+    @objc private func showAppearance() { appearanceWindow.showWindow(nil) }
+
+    @objc private func showImport() {
+        showSettings()
+        settings.showImportPanel()
+    }
 
     @objc private func showPermissions() { permissions.showWindow(nil) }
 
@@ -304,7 +358,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .center: action = .center
         case .grid: action = .custom(CustomAction(.useGrid))
         }
-        run(action, on: window)
+        if case .move = command { run(action, on: window, animated: false) }
+        else { run(action, on: window) }
     }
 
     private func runPaletteCommand(_ command: PaletteCommand, on window: AXUIElement) {
@@ -336,37 +391,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             execute(action, on: window, previousFrame: original) { [weak self] succeeded in
                 if succeeded, action.kind != .layout { self?.snap.recordSnap(window, from: original) }
             }
-        } else if run(operation, on: window, previousFrame: original) {
-            switch operation {
-            case .revert, .fullScreen: break
-            default: snap.recordSnap(window, from: original)
+        } else {
+            run(operation, on: window, previousFrame: original) { [weak self] succeeded in
+                guard succeeded else { return }
+                switch operation {
+                case .revert, .fullScreen: break
+                default: self?.snap.recordSnap(window, from: original)
+                }
             }
         }
     }
 
     @discardableResult
-    private func run(_ action: Action, on hoveredWindow: AXUIElement? = nil, previousFrame: CGRect? = nil) -> Bool {
+    private func run(_ action: Action, on hoveredWindow: AXUIElement? = nil, previousFrame: CGRect? = nil,
+                     animated: Bool = true, complete: @escaping (Bool) -> Void = { _ in }) -> Bool {
         do {
             let allowFullScreen: Bool
             if case .fullScreen = action { allowFullScreen = true } else { allowFullScreen = false }
-            let window = try hoveredWindow ?? engine.frontmostWindow(in: targetApplication, allowFullScreen: allowFullScreen)
+            let window: AXUIElement
+            if let hoveredWindow {
+                window = hoveredWindow
+            } else if NSApp.isActive, let recent = engine.recentExternalWindow {
+                window = recent
+            } else {
+                window = try engine.frontmostWindow(in: targetApplication, allowFullScreen: allowFullScreen)
+            }
             switch action {
             case .revert:
                 try engine.revert(window)
             case .fullScreen:
                 try engine.toggleFullScreen(window)
             case let .custom(action):
-                execute(action, on: window, previousFrame: previousFrame) { _ in }
+                execute(action, on: window, previousFrame: previousFrame, complete: complete)
+                return true
             default:
                 let current = try engine.frame(of: window)
                 let display = try engine.display(for: current)
-                guard let target = try placement(for: action, current: current, display: display) else { return false }
-                try engine.setFrame(target.frame, for: window, inside: target.bounds, previousFrame: previousFrame)
+                guard let target = try placement(for: action, current: current, display: display) else {
+                    complete(false)
+                    return false
+                }
+                place(target, on: window, previousFrame: previousFrame, animated: animated, complete: complete)
+                return true
             }
+            complete(true)
             return true
         } catch {
             showWindowActionError(error)
+            complete(false)
             return false
+        }
+    }
+
+    private func place(_ target: SnapDropTarget, on window: AXUIElement, previousFrame: CGRect? = nil,
+                       animated: Bool = true, complete: @escaping (Bool) -> Void = { _ in }) {
+        do {
+            if animated, store.appearance.animateWindows, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                try engine.animate(target.frame, for: window, inside: target.bounds, previousFrame: previousFrame) {
+                    [weak self] result in
+                    switch result {
+                    case let .success(placed): complete(placed)
+                    case let .failure(error): self?.showWindowActionError(error); complete(false)
+                    }
+                }
+            } else {
+                try engine.setFrame(target.frame, for: window, inside: target.bounds, previousFrame: previousFrame)
+                complete(true)
+            }
+        } catch {
+            showWindowActionError(error)
+            complete(false)
         }
     }
 
@@ -380,13 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 palette.selectGrid(on: display.id, landscape: landscape, portrait: portrait, onCancel: { complete(false) }) {
                     [weak self] target in
                     guard let self else { complete(false); return }
-                    do {
-                        try self.engine.setFrame(target.frame, for: window, inside: target.bounds, previousFrame: previousFrame)
-                        complete(true)
-                    } catch {
-                        self.showWindowActionError(error)
-                        complete(false)
-                    }
+                    self.place(target, on: window, previousFrame: previousFrame, complete: complete)
                 }
             case let .layout(layout):
                 let active = (try? engine.frontmostWindow()) ?? window
@@ -396,7 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try runChain(action, mode: mode, scope: scope, on: window, previousFrame: previousFrame, complete: complete)
             default:
                 guard let primitive = operation(for: action) else { complete(false); return }
-                complete(run(primitive, on: window, previousFrame: previousFrame))
+                run(primitive, on: window, previousFrame: previousFrame, complete: complete)
             }
         } catch {
             showWindowActionError(error)
@@ -450,9 +538,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                 }
                 if let result {
-                    try engine.setFrame(result.frame, for: window, inside: result.bounds, previousFrame: previousFrame)
+                    place(result, on: window, previousFrame: previousFrame, complete: next)
+                } else {
+                    next(true)
                 }
-                next(true)
             } catch {
                 showWindowActionError(error)
                 next(false)
@@ -490,8 +579,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             destination = CGRect(origin: current.origin, size: CGSize(
                 width: min(size.width, bounds.width), height: min(size.height, bounds.height)
             ))
-        case let .region(region):
-            destination = WindowGeometry.resolve(region, in: bounds)
+        case let .region(region, targets):
+            let selected = targets.first { $0.id == display.id }?.region ?? region
+            destination = WindowGeometry.resolve(selected, in: bounds)
         case let .edge(anchor):
             let alignment = anchor.alignment
             destination = CGRect(

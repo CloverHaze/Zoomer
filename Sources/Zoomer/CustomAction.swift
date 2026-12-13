@@ -207,11 +207,18 @@ enum ActionConfiguration: Codable, Equatable {
     }
 }
 
+struct RegionTarget: Codable, Equatable, Identifiable {
+    let id: UInt32
+    let name: String
+    var region: CGRect
+}
+
 struct CustomAction: Identifiable, Codable, Equatable {
     var id = UUID()
     var name: String
     var configuration: ActionConfiguration
     var shortcut: ActionShortcut?
+    var regionTargets: [RegionTarget]?
     var children: [CustomAction] = []
 
     var kind: ActionKind { configuration.kind }
