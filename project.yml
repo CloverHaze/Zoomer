@@ -1,0 +1,41 @@
+name: Zoomer
+options:
+  deploymentTarget:
+    macOS: "13.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "-"
+targets:
+  Zoomer:
+    type: application
+    platform: macOS
+    sources: [Sources/Zoomer]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zoomer.windowmanager
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  ZoomerTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests/ZoomerTests]
+    dependencies:
+      - target: Zoomer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zoomer.windowmanager.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Zoomer:
+    build:
+      targets:
+        Zoomer: all
+        ZoomerTests: [test]
+    test:
+      targets: [ZoomerTests]

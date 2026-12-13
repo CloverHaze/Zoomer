@@ -1,0 +1,24 @@
+import CoreGraphics
+
+enum WindowGeometry {
+    static func flip(_ rect: CGRect, primaryTop: CGFloat) -> CGRect {
+        CGRect(x: rect.minX, y: primaryTop - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    static func zone(in bounds: CGRect, columns: Int, rows: Int, x: Int, y: Int) -> CGRect {
+        let left = bounds.minX + (bounds.width * CGFloat(x) / CGFloat(columns)).rounded()
+        let right = bounds.minX + (bounds.width * CGFloat(x + 1) / CGFloat(columns)).rounded()
+        let top = bounds.minY + (bounds.height * CGFloat(y) / CGFloat(rows)).rounded()
+        let bottom = bounds.minY + (bounds.height * CGFloat(y + 1) / CGFloat(rows)).rounded()
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
+    static func fit(_ frame: CGRect, in bounds: CGRect) -> CGRect {
+        CGRect(
+            x: min(max(frame.minX, bounds.minX), max(bounds.minX, bounds.maxX - frame.width)),
+            y: min(max(frame.minY, bounds.minY), max(bounds.minY, bounds.maxY - frame.height)),
+            width: frame.width,
+            height: frame.height
+        )
+    }
+}

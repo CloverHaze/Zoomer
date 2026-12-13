@@ -1,3 +1,32 @@
 # Zoomer
 
-Zoomer is a native macOS window manager for arranging windows with snapping, keyboard shortcuts, and customizable actions.
+Zoomer is a native macOS window manager. The menu bar lets you fill the usable screen, center a window, arrange it in halves or quarters, nudge it, grow or shrink it, and revert its recent changes.
+
+## Build and run
+
+Use macOS 13 or later, Xcode 15 or later with Swift 5.9 or later, and XcodeGen. Run these commands from the project root.
+
+```sh
+xcodegen generate
+xcodebuild -project Zoomer.xcodeproj -scheme Zoomer -configuration Debug \
+  -derivedDataPath .build/xcode build
+open .build/xcode/Build/Products/Debug/Zoomer.app
+```
+
+`project.yml` defines the Xcode project. To run the geometry tests after generating it:
+
+```sh
+xcodebuild -project Zoomer.xcodeproj -scheme Zoomer -destination 'platform=macOS' \
+  -derivedDataPath .build/xcode test
+```
+
+## Permissions
+
+Zoomer opens its permission window at launch when it detects missing access. You can reopen it from the Zoomer menu bar icon with **Permissions…**. Approve Zoomer under **System Settings → Privacy & Security → Accessibility** to enable window actions. The Input Monitoring row prepares for global shortcuts and mouse gestures. The current menu actions only require Accessibility. If macOS asks you to restart Zoomer after a permission change, quit from the menu and reopen the same app bundle.
+
+## Verify the menu bar actions
+
+1. Open a regular window in Safari, TextEdit, Finder, or Terminal and bring it to the front.
+2. Open Zoomer from the menu bar and choose **Left Half**, **Fill Screen**, or a **Quarters** action. Check that the window stays clear of the menu bar and Dock unless the app enforces a larger minimum.
+3. Choose **Revert** to restore its previous frame. Try arranging two windows and switching between them to confirm each keeps its own history.
+4. Repeat on a second display if available. Try a fullscreen window to verify Zoomer asks you to exit fullscreen before arranging it.
