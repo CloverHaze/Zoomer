@@ -48,3 +48,24 @@ In **Settings… → Palette**, choose the traffic-light button, delay, size, an
 Open **Settings… → Snap** to assign actions to eight screen edges and corners, adjust the preview delay, or ignore edges shared with another display. Drag a window by its title bar to a zone, wait for the preview, and release. A folder assignment opens an action menu at release. With drag-to-revert enabled, dragging a snapped window restores its previous size.
 
 To use a layout as a drop-zone source, add a **Layout** custom action, choose **Capture Current Arrangement**, then choose **Apply**. Assign the layout to a snap zone, or record a **Hotkey** on the layout and enable layout hotkeys in Snap settings. While dragging, activate the layout through its zone or shortcut, move over the dashed target you want, and release. **Esc** cancels the preview.
+
+## Hover and keyboard controls
+
+Enable **Settings… → Hover**. Hold **Control–Option** while moving the pointer to move the window underneath it, including a background window. Hold **Control–Command** to resize. The **nearest** corner is picked when the gesture starts. With **any**, the first pointer movement chooses the corner. Release the modifiers to end the gesture. Change either modifier set in Settings.
+
+Press **Control–Option–Space** to open the window controller or **Control–Option–K** to browse custom actions. Customize both shortcuts in **Settings… → Keyboard**.
+
+| Key | Action |
+| --- | --- |
+| Arrow keys | Move within the display |
+| Command + Arrow | Tile to the corresponding half |
+| Option + Arrow | Move to the edge |
+| Return | Revert |
+| Space | Fill the usable display |
+| Tab | Center |
+| Up/Down in the action list | Select an action |
+| Right/Return in the action list | Open a folder or run an action |
+| Left in the action list | Go back |
+| Esc | Close the controller |
+
+An assigned single key works inside the controller. Assigned hotkeys work globally for supported custom actions.

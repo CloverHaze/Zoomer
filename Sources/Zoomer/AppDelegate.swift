@@ -61,6 +61,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         return controller
     }()
+    private lazy var keyboard: KeyboardController = {
+        let controller = KeyboardController(engine: engine, store: store)
+        controller.canRunAction = { [weak self] action in self?.operation(for: action.configuration) != nil }
+        controller.onAction = { [weak self] action, window in
+            guard let self, let operation = self.operation(for: action.configuration) else { return }
+            self.run(operation, on: window)
+        }
+        controller.onCommand = { [weak self] command, window in self?.runKeyboardCommand(command, on: window) }
+        controller.shouldStart = { [weak self] in
+            !NSApp.isActive && NSEvent.pressedMouseButtons == 0 && self?.palette.isSelectingRegion != true
+        }
+        return controller
+    }()
+    private lazy var hover: HoverController = {
+        let controller = HoverController(engine: engine, store: store)
+        controller.isPaused = { [weak self] in
+            self?.keyboard.isActive == true || self?.palette.isSelectingRegion == true
+        }
+        return controller
+    }()
     private lazy var settings: SettingsWindow = {
         let controller = SettingsWindow(store: store)
         controller.onPermissions = { [weak self] in self?.showPermissions() }
@@ -68,9 +88,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.refreshMenu()
             self?.palette.reset()
             self?.snap.cancel()
+            self?.keyboard.close()
         }
         controller.onPaletteChanged = { [weak self] in self?.palette.reset() }
         controller.onSnapChanged = { [weak self] in self?.snap.cancel() }
+        controller.onInputChanged = { [weak self] in
+            self?.hover.reset()
+            self?.keyboard.close()
+        }
         controller.captureWindows = { [weak self] in try self?.engine.captureVisibleWindows() ?? [] }
         return controller
     }()
@@ -85,12 +110,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshMenu()
         palette.start()
         snap.start()
+        keyboard.start()
+        hover.start()
         if PermissionsWindow.needsSetup { permissions.showWindow(nil) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         palette.stop()
         snap.stop()
+        hover.stop()
+        keyboard.stop()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -220,6 +249,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func runPaletteItem(_ sender: NSMenuItem) {
         guard let selection = sender.representedObject as? PaletteMenuSelection else { return }
         selection.select(selection.action)
+    }
+
+    private func runKeyboardCommand(_ command: KeyboardWindowCommand, on window: AXUIElement) {
+        let action: Action
+        switch command {
+        case let .move(direction):
+            let step = CGFloat(min(max(store.input.keyboard.moveStep, 4), 200))
+            let direction = direction.alignment
+            action = .move(dx: (direction.x - 0.5) * 2 * step, dy: (direction.y - 0.5) * 2 * step)
+        case let .half(direction):
+            switch direction {
+            case .left: action = .zone(columns: 2, rows: 1, x: 0, y: 0)
+            case .right: action = .zone(columns: 2, rows: 1, x: 1, y: 0)
+            case .top: action = .zone(columns: 1, rows: 2, x: 0, y: 0)
+            case .bottom: action = .zone(columns: 1, rows: 2, x: 0, y: 1)
+            default: return
+            }
+        case let .edge(direction): action = .edge(direction)
+        case .revert: action = .revert
+        case .fill: action = .fill
+        case .center: action = .center
+        }
+        run(action, on: window)
     }
 
     private func runPaletteCommand(_ command: PaletteCommand, on window: AXUIElement) {

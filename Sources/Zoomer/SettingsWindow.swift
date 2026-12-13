@@ -43,13 +43,6 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
             }
         }
 
-        var phase: String {
-            switch self {
-            case .palette: return "Palette controls arrive in Milestone 3."
-            case .snap: return "Snap"
-            case .hover, .keyboard: return "\(rawValue) controls arrive in Milestone 5."
-            }
-        }
     }
 
     private final class Node: NSObject {
@@ -73,6 +66,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     var onActionsChanged: (() -> Void)?
     var onPaletteChanged: (() -> Void)?
     var onSnapChanged: (() -> Void)?
+    var onInputChanged: (() -> Void)?
     var captureWindows: (() throws -> [SavedWindow])?
 
     init(store: ActionStore) {
@@ -341,7 +335,10 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
                 })))
                 return
             case let .page(page):
-                show(message(title: page.rawValue, body: page.phase))
+                show(InputEditor(page: page == .hover ? .hover : .keyboard,
+                                 state: InputEditor.State(store: store, onChange: { [weak self] in
+                                     self?.onInputChanged?()
+                                 })))
                 return
             case .group:
                 break

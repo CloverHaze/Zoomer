@@ -120,6 +120,7 @@ final class ActionStore {
         let tree: ActionTree
         let palette: PaletteSettings?
         let snap: SnapSettings?
+        let input: InputPreferences?
     }
 
     private struct VersionHeader: Decodable { let version: Int }
@@ -128,6 +129,7 @@ final class ActionStore {
     private(set) var tree = ActionTree()
     private(set) var palette = PaletteSettings()
     private(set) var snap = SnapSettings()
+    private(set) var input = InputPreferences()
     private(set) var loadError: Error?
 
     convenience init() {
@@ -153,6 +155,7 @@ final class ActionStore {
             var snapPreferences = document.snap ?? SnapSettings()
             snapPreferences.removeMissingActions { document.tree.action($0) != nil }
             snap = snapPreferences
+            input = document.input ?? InputPreferences()
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // Start with an empty library on first launch.
         } catch {
@@ -192,15 +195,26 @@ final class ActionStore {
         try save(tree: tree, palette: palette, snap: candidate)
     }
 
-    private func save(tree: ActionTree, palette: PaletteSettings, snap: SnapSettings) throws {
+    func editInput(_ edit: (inout InputPreferences) -> Void) throws {
+        if let loadError { throw loadError }
+        var candidate = input
+        edit(&candidate)
+        guard candidate != input else { return }
+        try save(tree: tree, palette: palette, snap: snap, input: candidate)
+    }
+
+    private func save(tree: ActionTree, palette: PaletteSettings, snap: SnapSettings,
+                      input newInput: InputPreferences? = nil) throws {
+        let input = newInput ?? self.input
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(Document(version: 1, tree: tree, palette: palette, snap: snap))
+        let data = try encoder.encode(Document(version: 1, tree: tree, palette: palette, snap: snap, input: input))
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)
         self.tree = tree
         self.palette = palette
         self.snap = snap
+        self.input = input
     }
 }

@@ -26,6 +26,8 @@ final class PaletteController: NSObject {
     private var interceptedClick: TrafficButtonHit?
     private var consumeMouseUp = false
 
+    var isSelectingRegion: Bool { regionSelector.isSelecting }
+
     var canRunAction: ((CustomAction) -> Bool)?
     var onAction: ((CustomAction, AXUIElement) -> Void)?
     var onCommand: ((PaletteCommand, AXUIElement) -> Void)?

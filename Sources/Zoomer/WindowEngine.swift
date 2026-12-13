@@ -239,6 +239,15 @@ final class WindowEngine {
         if recordHistory, result != original { remember(previousFrame ?? original, for: window) }
     }
 
+    func recordGesture(from original: CGRect, for window: AXUIElement) {
+        if let actual = try? frame(of: window), actual != original { remember(original, for: window) }
+    }
+
+    func setHoverFrame(_ target: CGRect, for window: AXUIElement, fixedCorner: CGPoint) throws {
+        let original = try frame(of: eligibleWindow(window))
+        _ = try apply(target, to: window, from: original, inside: nil, fixedCorner: fixedCorner)
+    }
+
     func revert(_ window: AXUIElement) throws {
         let original = try frame(of: eligibleWindow(window))
         guard var entry = history[window], let saved = entry.frames.last else {
@@ -251,7 +260,7 @@ final class WindowEngine {
     }
 
     private func apply(_ target: CGRect, to window: AXUIElement, from original: CGRect,
-                       inside bounds: CGRect?) throws -> CGRect {
+                       inside bounds: CGRect?, fixedCorner: CGPoint? = nil) throws -> CGRect {
         guard target.width > 0, target.height > 0, target.width.isFinite, target.height.isFinite,
               target.origin.x.isFinite, target.origin.y.isFinite else { throw WindowEngineError.refused }
         if target == original { return original }
@@ -260,6 +269,10 @@ final class WindowEngine {
         if target.size != original.size { writeSize(target.size, to: window) }
         let current = try frame(of: window)
         var origin = target.origin
+        if let fixedCorner {
+            origin.x = target.minX + (target.width - current.width) * fixedCorner.x
+            origin.y = target.minY + (target.height - current.height) * fixedCorner.y
+        }
         if let bounds {
             if abs(target.maxX - bounds.maxX) < 1 { origin.x = bounds.maxX - current.width }
             if abs(target.maxY - bounds.maxY) < 1 { origin.y = bounds.maxY - current.height }
