@@ -35,11 +35,14 @@ struct ActionEditor: View {
     @FocusState private var editingName: Bool
 
     let renameOnAppear: Bool
+    let captureWindows: (() throws -> [SavedWindow])?
     let onSave: (CustomAction) throws -> Void
 
-    init(action: CustomAction, renameOnAppear: Bool, onSave: @escaping (CustomAction) throws -> Void) {
+    init(action: CustomAction, renameOnAppear: Bool, captureWindows: (() throws -> [SavedWindow])? = nil,
+         onSave: @escaping (CustomAction) throws -> Void) {
         state = EditorState(action: action)
         self.renameOnAppear = renameOnAppear
+        self.captureWindows = captureWindows
         self.onSave = onSave
     }
 
@@ -131,6 +134,13 @@ struct ActionEditor: View {
                 }
             }
         case let .layout(layout):
+            if let captureWindows {
+                Button("Capture Current Arrangement") { capture(layout, from: captureWindows) }
+            }
+            if !layout.windows.isEmpty {
+                SavedLayoutPreview(layout: layout)
+                Text("\(layout.windows.count) saved windows").foregroundStyle(.secondary)
+            }
             Picker("Apply to", selection: layoutBinding(layout, \.matching)) {
                 ForEach(LayoutMatching.allCases, id: \.self) { Text($0.title).tag($0) }
             }
@@ -170,6 +180,21 @@ struct ActionEditor: View {
     }
 
     private var isDirty: Bool { state.saved != state.draft || proposedShortcut != state.saved.shortcut }
+
+    private func capture(_ layout: SavedLayout, from source: () throws -> [SavedWindow]) {
+        do {
+            var copy = layout
+            copy.windows = try source()
+            guard !copy.windows.isEmpty else {
+                state.error = "Open a window in another app before capturing a layout."
+                return
+            }
+            state.draft.configuration = .layout(copy)
+            state.error = nil
+        } catch {
+            state.error = error.localizedDescription
+        }
+    }
 
     private func save() {
         guard isDirty else { return }

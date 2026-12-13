@@ -119,6 +119,7 @@ final class ActionStore {
         let version: Int
         let tree: ActionTree
         let palette: PaletteSettings?
+        let snap: SnapSettings?
     }
 
     private struct VersionHeader: Decodable { let version: Int }
@@ -126,6 +127,7 @@ final class ActionStore {
     private let fileURL: URL
     private(set) var tree = ActionTree()
     private(set) var palette = PaletteSettings()
+    private(set) var snap = SnapSettings()
     private(set) var loadError: Error?
 
     convenience init() {
@@ -148,6 +150,9 @@ final class ActionStore {
             preferences.removeMissingActions { document.tree.action($0) != nil }
             tree = document.tree
             palette = preferences
+            var snapPreferences = document.snap ?? SnapSettings()
+            snapPreferences.removeMissingActions { document.tree.action($0) != nil }
+            snap = snapPreferences
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // Start with an empty library on first launch.
         } catch {
@@ -164,7 +169,9 @@ final class ActionStore {
         try candidate.validate()
         var preferences = palette
         preferences.removeMissingActions { candidate.action($0) != nil }
-        try save(tree: candidate, palette: preferences)
+        var snapPreferences = snap
+        snapPreferences.removeMissingActions { candidate.action($0) != nil }
+        try save(tree: candidate, palette: preferences, snap: snapPreferences)
         return result
     }
 
@@ -174,17 +181,26 @@ final class ActionStore {
         try edit(&candidate)
         guard candidate != palette else { return }
         try candidate.validate()
-        try save(tree: tree, palette: candidate)
+        try save(tree: tree, palette: candidate, snap: snap)
     }
 
-    private func save(tree: ActionTree, palette: PaletteSettings) throws {
+    func editSnap(_ edit: (inout SnapSettings) -> Void) throws {
+        if let loadError { throw loadError }
+        var candidate = snap
+        edit(&candidate)
+        guard candidate != snap else { return }
+        try save(tree: tree, palette: palette, snap: candidate)
+    }
+
+    private func save(tree: ActionTree, palette: PaletteSettings, snap: SnapSettings) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(Document(version: 1, tree: tree, palette: palette))
+        let data = try encoder.encode(Document(version: 1, tree: tree, palette: palette, snap: snap))
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)
         self.tree = tree
         self.palette = palette
+        self.snap = snap
     }
 }

@@ -5,6 +5,8 @@ struct WindowDisplay {
     let id: CGDirectDisplayID
     let frame: CGRect
     let visibleFrame: CGRect
+
+    var snapDisplay: SnapDisplay { SnapDisplay(id: id, frame: frame, visibleFrame: visibleFrame) }
 }
 
 struct TrafficButtonHit {
@@ -72,6 +74,47 @@ final class WindowEngine {
     func windowUnderMouse() throws -> AXUIElement {
         guard let mouse = CGEvent(source: nil)?.location else { throw WindowEngineError.noWindow }
         return try eligibleWindow(containingWindow(of: element(at: mouse)))
+    }
+
+    func windowForMoveGesture(at point: CGPoint) throws -> AXUIElement {
+        try eligibleWindow(containingWindow(of: element(at: point)))
+    }
+
+    func captureVisibleWindows() throws -> [SavedWindow] {
+        try requireAccessibility()
+        guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                     kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var saved: [SavedWindow] = []
+        var windowsByPID: [pid_t: [AXUIElement]] = [:]
+        var used = Set<AXUIElement>()
+        for info in infos {
+            guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  pid != ProcessInfo.processInfo.processIdentifier,
+                  let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary),
+                  let app = NSRunningApplication(processIdentifier: pid),
+                  app.activationPolicy == .regular else { continue }
+            if windowsByPID[pid] == nil {
+                let application = AXUIElementCreateApplication(pid)
+                windowsByPID[pid] = (attribute(kAXWindowsAttribute, of: application) as? [AXUIElement]) ?? []
+            }
+            guard let match = windowsByPID[pid]?.enumerated().first(where: { _, window in
+                guard !used.contains(window), let frame = try? frame(of: window) else { return false }
+                return SnapGeometry.approximatelyEqual(frame, bounds)
+            }), let window = try? eligibleWindow(match.element),
+                  let frame = try? frame(of: window), let display = try? display(for: frame) else { continue }
+            used.insert(window)
+            let obstructed = saved.contains { prior in
+                let intersection = prior.frame.intersection(frame)
+                return !intersection.isNull && intersection.width > 2 && intersection.height > 2
+            }
+            saved.append(SavedWindow(frame: frame, displayFrame: display.visibleFrame, displayID: display.id,
+                                     bundleIdentifier: app.bundleIdentifier,
+                                     title: attribute(kAXTitleAttribute, of: window) as? String,
+                                     appWindowIndex: match.offset, isObstructed: obstructed))
+        }
+        return saved
     }
 
     func trafficButton(at point: CGPoint, matching button: TrafficButton) -> TrafficButtonHit? {
@@ -189,10 +232,11 @@ final class WindowEngine {
         try setFrame(CGRect(origin: current.origin, size: size), for: window)
     }
 
-    func setFrame(_ target: CGRect, for window: AXUIElement, inside bounds: CGRect? = nil) throws {
+    func setFrame(_ target: CGRect, for window: AXUIElement, inside bounds: CGRect? = nil,
+                  previousFrame: CGRect? = nil, recordHistory: Bool = true) throws {
         let original = try frame(of: eligibleWindow(window))
         let result = try apply(target, to: window, from: original, inside: bounds)
-        if result != original { remember(original, for: window) }
+        if recordHistory, result != original { remember(previousFrame ?? original, for: window) }
     }
 
     func revert(_ window: AXUIElement) throws {

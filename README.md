@@ -42,3 +42,9 @@ Zoomer saves the tree to `~/Library/Application Support/Zoomer/Actions.json` and
 Hover over a window’s green button and drag across the placement grid to select its destination. Hold **Command ⌘** while hovering over the green button to switch between Zoomer and the macOS Zoom menu.
 
 In **Settings… → Palette**, choose the traffic-light button, delay, size, and the action for a green-button click. Choose **Do nothing** to disable the usual full-screen click, or **Fill screen** to fill the usable display. Choose the yellow or red button to use the action palette. Click a cell to assign a built-in action, a custom action, or a folder submenu. Choose **None** to clear it. The editor has 66 positions and accepts up to 61 assigned cells.
+
+## Snapping and drop zones
+
+Open **Settings… → Snap** to assign actions to eight screen edges and corners, adjust the preview delay, or ignore edges shared with another display. Drag a window by its title bar to a zone, wait for the preview, and release. A folder assignment opens an action menu at release. With drag-to-revert enabled, dragging a snapped window restores its previous size.
+
+To use a layout as a drop-zone source, add a **Layout** custom action, choose **Capture Current Arrangement**, then choose **Apply**. Assign the layout to a snap zone, or record a **Hotkey** on the layout and enable layout hotkeys in Snap settings. While dragging, activate the layout through its zone or shortcut, move over the dashed target you want, and release. **Esc** cancels the preview.

@@ -34,14 +34,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         return controller
     }()
+    private lazy var snap: SnapController = {
+        let controller = SnapController(engine: engine, store: store)
+        controller.previewAction = { [weak self] action, frame, display in
+            guard let self, let operation = self.operation(for: action.configuration) else { return nil }
+            return try? self.placement(for: operation, current: frame, display: display)
+        }
+        controller.onAction = { [weak self] action, window, original in
+            self?.runSnapAction(action, for: window, from: original)
+        }
+        controller.onFolder = { [weak self] actions, window, original in
+            guard let self else { return }
+            let menu = NSMenu()
+            self.addCustomActions(actions, to: menu, paletteSelect: { [weak self] action in
+                self?.runSnapAction(action, for: window, from: original)
+            }, includesPaletteGrid: false)
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+        return controller
+    }()
     private lazy var settings: SettingsWindow = {
         let controller = SettingsWindow(store: store)
         controller.onPermissions = { [weak self] in self?.showPermissions() }
         controller.onActionsChanged = { [weak self] in
             self?.refreshMenu()
             self?.palette.reset()
+            self?.snap.cancel()
         }
         controller.onPaletteChanged = { [weak self] in self?.palette.reset() }
+        controller.onSnapChanged = { [weak self] in self?.snap.cancel() }
+        controller.captureWindows = { [weak self] in try self?.engine.captureVisibleWindows() ?? [] }
         return controller
     }()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -54,10 +76,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.toolTip = "Zoomer"
         refreshMenu()
         palette.start()
+        snap.start()
         if PermissionsWindow.needsSetup { permissions.showWindow(nil) }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { palette.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        palette.stop()
+        snap.stop()
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showSettings()
@@ -112,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func addCustomActions(_ actions: [CustomAction], to menu: NSMenu,
-                                  paletteSelect: ((CustomAction) -> Void)? = nil) {
+                                  paletteSelect: ((CustomAction) -> Void)? = nil, includesPaletteGrid: Bool = true) {
         menu.autoenablesItems = false
         for action in actions {
             switch action.kind {
@@ -125,13 +151,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .folder:
                 let folder = NSMenuItem(title: action.title, action: nil, keyEquivalent: "")
                 let submenu = NSMenu(title: action.title)
-                addCustomActions(action.children, to: submenu, paletteSelect: paletteSelect)
+                addCustomActions(action.children, to: submenu, paletteSelect: paletteSelect,
+                                 includesPaletteGrid: includesPaletteGrid)
                 folder.submenu = submenu
                 folder.isEnabled = !action.children.isEmpty
                 menu.addItem(folder)
             default:
                 let entry: NSMenuItem
-                if let paletteSelect, operation(for: action.configuration) != nil || action.kind == .useGrid {
+                if let paletteSelect, operation(for: action.configuration) != nil || (includesPaletteGrid && action.kind == .useGrid) {
                     entry = NSMenuItem(title: action.title, action: #selector(runPaletteItem(_:)), keyEquivalent: "")
                     entry.target = self
                     entry.representedObject = PaletteMenuSelection(action: action, select: paletteSelect)
@@ -209,61 +236,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         run(action)
     }
 
-    private func run(_ action: Action, on hoveredWindow: AXUIElement? = nil) {
+    private func runSnapAction(_ action: CustomAction, for window: AXUIElement, from original: CGRect) {
+        guard let operation = operation(for: action.configuration) else { return }
+        if run(operation, on: window, previousFrame: original) {
+            switch operation {
+            case .revert, .fullScreen: break
+            default: snap.recordSnap(window, from: original)
+            }
+        }
+    }
+
+    @discardableResult
+    private func run(_ action: Action, on hoveredWindow: AXUIElement? = nil, previousFrame: CGRect? = nil) -> Bool {
         do {
             let allowFullScreen: Bool
             if case .fullScreen = action { allowFullScreen = true } else { allowFullScreen = false }
             let window = try hoveredWindow ?? engine.frontmostWindow(in: targetApplication, allowFullScreen: allowFullScreen)
-            if allowFullScreen {
-                try engine.toggleFullScreen(window)
-                return
-            }
-            let current = try engine.frame(of: window)
-            let display = try engine.display(for: current)
-            var bounds = display.visibleFrame
-            let destination: CGRect
             switch action {
             case .revert:
                 try engine.revert(window)
-                return
             case .fullScreen:
-                return
-            case .fill:
-                destination = bounds
-            case .center:
-                destination = CGRect(x: bounds.midX - current.width / 2, y: bounds.midY - current.height / 2,
-                                     width: current.width, height: current.height)
-            case let .zone(columns, rows, x, y):
-                destination = WindowGeometry.zone(in: bounds, columns: columns, rows: rows, x: x, y: y)
-            case let .move(dx, dy):
-                destination = current.offsetBy(dx: dx, dy: dy)
-            case let .fixedSize(size):
-                destination = CGRect(origin: current.origin, size: CGSize(
-                    width: min(size.width, bounds.width), height: min(size.height, bounds.height)
-                ))
-            case let .region(region):
-                destination = WindowGeometry.resolve(region, in: bounds)
-            case let .edge(anchor):
-                let alignment = anchor.alignment
-                destination = CGRect(
-                    x: bounds.minX + (bounds.width - current.width) * alignment.x,
-                    y: bounds.minY + (bounds.height - current.height) * alignment.y,
-                    width: current.width, height: current.height
-                )
-            case let .display(direction):
-                bounds = try engine.adjacentDisplay(to: display, toward: direction).visibleFrame
-                destination = CGRect(
-                    x: bounds.minX + current.minX - display.visibleFrame.minX,
-                    y: bounds.minY + current.minY - display.visibleFrame.minY,
-                    width: min(current.width, bounds.width), height: min(current.height, bounds.height)
-                )
-            case let .resize(factor):
-                destination = CGRect(origin: current.origin, size: CGSize(
-                    width: min(bounds.width, (current.width * factor).rounded()),
-                    height: min(bounds.height, (current.height * factor).rounded())
-                ))
+                try engine.toggleFullScreen(window)
+            default:
+                let current = try engine.frame(of: window)
+                let display = try engine.display(for: current)
+                guard let target = try placement(for: action, current: current, display: display) else { return false }
+                try engine.setFrame(target.frame, for: window, inside: target.bounds, previousFrame: previousFrame)
             }
-            try engine.setFrame(WindowGeometry.fit(destination, in: bounds), for: window, inside: bounds)
+            return true
         } catch WindowEngineError.permission {
             showPermissions()
         } catch {
@@ -272,5 +272,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }
+        return false
+    }
+
+    private func placement(for action: Action, current: CGRect, display: WindowDisplay) throws -> SnapDropTarget? {
+        var bounds = display.visibleFrame
+        let destination: CGRect
+        switch action {
+        case .revert, .fullScreen:
+            return nil
+        case .fill:
+            destination = bounds
+        case .center:
+            destination = CGRect(x: bounds.midX - current.width / 2, y: bounds.midY - current.height / 2,
+                                 width: current.width, height: current.height)
+        case let .zone(columns, rows, x, y):
+            destination = WindowGeometry.zone(in: bounds, columns: columns, rows: rows, x: x, y: y)
+        case let .move(dx, dy):
+            destination = current.offsetBy(dx: dx, dy: dy)
+        case let .fixedSize(size):
+            destination = CGRect(origin: current.origin, size: CGSize(
+                width: min(size.width, bounds.width), height: min(size.height, bounds.height)
+            ))
+        case let .region(region):
+            destination = WindowGeometry.resolve(region, in: bounds)
+        case let .edge(anchor):
+            let alignment = anchor.alignment
+            destination = CGRect(
+                x: bounds.minX + (bounds.width - current.width) * alignment.x,
+                y: bounds.minY + (bounds.height - current.height) * alignment.y,
+                width: current.width, height: current.height
+            )
+        case let .display(direction):
+            bounds = try engine.adjacentDisplay(to: display, toward: direction).visibleFrame
+            destination = CGRect(
+                x: bounds.minX + current.minX - display.visibleFrame.minX,
+                y: bounds.minY + current.minY - display.visibleFrame.minY,
+                width: min(current.width, bounds.width), height: min(current.height, bounds.height)
+            )
+        case let .resize(factor):
+            destination = CGRect(origin: current.origin, size: CGSize(
+                width: min(bounds.width, (current.width * factor).rounded()),
+                height: min(bounds.height, (current.height * factor).rounded())
+            ))
+        }
+        return SnapDropTarget(frame: WindowGeometry.fit(destination, in: bounds), bounds: bounds)
     }
 }

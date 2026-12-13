@@ -46,7 +46,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
         var phase: String {
             switch self {
             case .palette: return "Palette controls arrive in Milestone 3."
-            case .snap: return "Snap controls arrive in Milestone 4."
+            case .snap: return "Snap"
             case .hover, .keyboard: return "\(rawValue) controls arrive in Milestone 5."
             }
         }
@@ -72,6 +72,8 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     var onPermissions: (() -> Void)?
     var onActionsChanged: (() -> Void)?
     var onPaletteChanged: (() -> Void)?
+    var onSnapChanged: (() -> Void)?
+    var captureWindows: (() throws -> [SavedWindow])?
 
     init(store: ActionStore) {
         self.store = store
@@ -314,7 +316,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
             switch node.content {
             case let .action(id):
                 if let action = store.tree.action(id) {
-                    show(ActionEditor(action: action, renameOnAppear: rename) { [weak self] draft in
+                    show(ActionEditor(action: action, renameOnAppear: rename, captureWindows: captureWindows) { [weak self] draft in
                         guard let self else { return }
                         var updated = draft
                         guard let current = self.store.tree.action(draft.id) else { throw ActionStoreError.invalidTree }
@@ -331,6 +333,11 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
             case .page(.palette):
                 show(PaletteEditor(state: PaletteEditor.State(store: store, onChange: { [weak self] in
                     self?.onPaletteChanged?()
+                })))
+                return
+            case .page(.snap):
+                show(SnapEditor(state: SnapEditor.State(store: store, onChange: { [weak self] in
+                    self?.onSnapChanged?()
                 })))
                 return
             case let .page(page):
