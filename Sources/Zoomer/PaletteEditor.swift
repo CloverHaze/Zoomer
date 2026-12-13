@@ -69,7 +69,7 @@ struct PaletteEditor: View {
                 }
 
                 if state.preferences.button == .zoom {
-                    Text("Hovering over the green button opens the placement grid.")
+                    Text("Hover over the green button, then click Select Region and drag on the display.")
                         .foregroundStyle(.secondary)
                 } else {
                     actionSlots
@@ -91,19 +91,17 @@ struct PaletteEditor: View {
                 }
                 Divider()
                 VStack(alignment: .leading, spacing: 9) {
-                    HStack(spacing: 5) {
-                        if state.preferences.button != .zoom {
+                    if state.preferences.button != .zoom {
+                        HStack(spacing: 5) {
                             Toggle("Enable", isOn: value(\.standardGrid))
                                 .accessibilityLabel("Enable standard grid")
+                            Picker("Grid size", selection: value(\.gridSize)) {
+                                ForEach(StandardGridSize.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                            .labelsHidden()
+                            .disabled(!state.preferences.standardGrid)
+                            Text("standard grid")
                         }
-                        Picker("Grid size", selection: value(\.gridSize)) {
-                            ForEach(StandardGridSize.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        .labelsHidden()
-                        .disabled(state.preferences.button != .zoom && !state.preferences.standardGrid)
-                        Text("standard grid")
-                    }
-                    if state.preferences.button != .zoom {
                         Toggle("Enable custom actions menu", isOn: value(\.customMenu))
                     }
                     HStack(spacing: 7) {

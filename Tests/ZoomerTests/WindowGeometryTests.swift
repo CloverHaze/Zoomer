@@ -32,4 +32,20 @@ final class WindowGeometryTests: XCTestCase {
         XCTAssertEqual(WindowGeometry.fit(window, in: visible),
                        CGRect(x: -800, y: 25, width: 900, height: 100))
     }
+    func testRegionSelectionSupportsReverseDragAndClampsToVisibleScreen() {
+        let bounds = CGRect(x: 0, y: 60, width: 800, height: 540)
+        let first = CGPoint(x: 550, y: 450)
+        let second = CGPoint(x: -20, y: 30)
+        let expected = CGRect(x: 0, y: 60, width: 550, height: 390)
+        XCTAssertEqual(WindowGeometry.selection(from: first, to: second, within: bounds), expected)
+        XCTAssertEqual(WindowGeometry.selection(from: second, to: first, within: bounds), expected)
+    }
+
+    func testRegionSelectionConvertsToAXCoordinatesOnSecondaryDisplay() {
+        let bounds = CGRect(x: -1000, y: 920, width: 1000, height: 570)
+        let selection = WindowGeometry.selection(from: CGPoint(x: -900, y: 1100),
+                                                 to: CGPoint(x: -300, y: 1480), within: bounds)
+        XCTAssertEqual(WindowGeometry.flip(selection, primaryTop: 900),
+                       CGRect(x: -900, y: -580, width: 600, height: 380))
+    }
 }

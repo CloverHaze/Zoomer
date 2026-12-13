@@ -10,6 +10,7 @@ final class PaletteController: NSObject {
     private let engine: WindowEngine
     private let store: ActionStore
     private lazy var panel = PalettePanel()
+    private let regionSelector = RegionSelector()
     private var shield: NSPanel?
     private var timer: Timer?
     private var candidate: (hit: TrafficButtonHit, entered: TimeInterval)?
@@ -29,6 +30,7 @@ final class PaletteController: NSObject {
     var onAction: ((CustomAction, AXUIElement) -> Void)?
     var onCommand: ((PaletteCommand, AXUIElement) -> Void)?
     var onRegion: ((CGRect, AXUIElement) -> Void)?
+    var onScreenRegion: ((SnapDropTarget, AXUIElement) -> Void)?
     var makeMenu: (([CustomAction], @escaping (CustomAction) -> Void) -> NSMenu)?
 
     init(engine: WindowEngine, store: ActionStore) {
@@ -52,10 +54,12 @@ final class PaletteController: NSObject {
         timer?.invalidate()
         timer = nil
         stopTap()
+        regionSelector.cancel()
         dismiss()
     }
 
     @objc func reset() {
+        regionSelector.cancel()
         dismiss()
         blockedButton = nil
         lastProbe = nil
@@ -71,7 +75,7 @@ final class PaletteController: NSObject {
         } else if (preferences.zoomClick == .fullScreen || !AXIsProcessTrusted()) && !consumeMouseUp {
             stopTap()
         }
-        guard !menuTracking else { return }
+        guard !menuTracking, !regionSelector.isSelecting else { return }
         guard AXIsProcessTrusted(), preferences.enabled, let primaryTop = NSScreen.screens.first?.frame.maxY else {
             if shown != nil || candidate != nil { reset() }
             return
@@ -140,7 +144,7 @@ final class PaletteController: NSObject {
         let slots = gridOnly ? [] : preferences.slots.sorted { $0.key < $1.key }
         let firstColumn = slots.map { $0.key % PaletteSettings.columns }.min() ?? 0
         let firstRow = slots.map { $0.key / PaletteSettings.columns }.min() ?? 0
-        var entries = gridOnly ? [] : [command(.revert, column: 0, row: 0)]
+        var entries = gridOnly ? [regionPicker(for: hit, display: screen.id)] : [command(.revert, column: 0, row: 0)]
         for (index, slot) in slots {
             let column = index % PaletteSettings.columns - firstColumn + 1
             let row = index / PaletteSettings.columns - firstRow
@@ -159,7 +163,7 @@ final class PaletteController: NSObject {
         if !gridOnly, preferences.customMenu, !slots.contains(where: { $0.value == .command(.actions) }) {
             entries.append(command(.actions, column: (entries.map(\.column).max() ?? 0) + 1, row: 0))
         }
-        let grid = gridOnly || preferences.standardGrid ? standardGrid(for: hit) : nil
+        let grid = !gridOnly && preferences.standardGrid ? standardGrid(for: hit) : nil
         panel.onRegion = { [weak self] region in
             guard let self, let shown = self.shown else { return }
             self.finish(shown)
@@ -169,6 +173,18 @@ final class PaletteController: NSObject {
                         grid: grid, compact: preferences.gridSize == .compact)
         positionPanel(hit: hit, visibleFrame: screen.visibleFrame, primaryTop: primaryTop)
         panel.orderFrontRegardless()
+    }
+
+    private func regionPicker(for hit: TrafficButtonHit, display: CGDirectDisplayID) -> PalettePanel.Entry {
+        let title = "Select Region"
+        let icon = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: title) ?? PaletteCommand.grid.image
+        return .init(column: 0, row: 0, title: title, image: icon, enabled: true) { [weak self] _ in
+            guard let self else { return }
+            self.finish(hit)
+            self.regionSelector.begin(preferredDisplay: display) { [weak self] target in
+                self?.onScreenRegion?(target, hit.window)
+            }
+        }
     }
 
     private func command(_ action: PaletteCommand, column: Int, row: Int) -> PalettePanel.Entry {
@@ -324,7 +340,7 @@ final class PaletteController: NSObject {
                 }
             }
             return nil
-        } else if type == .leftMouseDown, store.palette.zoomClick != .fullScreen,
+        } else if type == .leftMouseDown, !regionSelector.isSelecting, store.palette.zoomClick != .fullScreen,
                   !(event.flags.contains(.maskCommand) && store.palette.preference == .zoomer) {
             let point = event.location
             let hit: TrafficButtonHit?

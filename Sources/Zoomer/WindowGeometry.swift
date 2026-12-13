@@ -21,6 +21,14 @@ enum WindowGeometry {
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
+    static func selection(from start: CGPoint, to end: CGPoint, within bounds: CGRect) -> CGRect {
+        let left = min(max(min(start.x, end.x), bounds.minX), bounds.maxX)
+        let right = min(max(max(start.x, end.x), bounds.minX), bounds.maxX)
+        let bottom = min(max(min(start.y, end.y), bounds.minY), bounds.maxY)
+        let top = min(max(max(start.y, end.y), bounds.minY), bounds.maxY)
+        return CGRect(x: left, y: bottom, width: right - left, height: top - bottom)
+    }
+
     static func paletteFrame(size: CGSize, near button: CGRect, in bounds: CGRect) -> CGRect {
         let below = button.maxY + 1
         let above = button.minY - size.height - 1

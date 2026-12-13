@@ -27,6 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         controller.onCommand = { [weak self] command, window in self?.runPaletteCommand(command, on: window) }
         controller.onRegion = { [weak self] region, window in self?.run(.region(region), on: window) }
+        controller.onScreenRegion = { [weak self] target, window in
+            guard let self else { return }
+            do {
+                try self.engine.setFrame(target.frame, for: window, inside: target.bounds)
+            } catch {
+                self.showWindowActionError(error)
+            }
+        }
         controller.makeMenu = { [weak self] actions, select in
             let menu = NSMenu()
             self?.addCustomActions(actions, to: menu, paletteSelect: select)
@@ -264,15 +272,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try engine.setFrame(target.frame, for: window, inside: target.bounds, previousFrame: previousFrame)
             }
             return true
-        } catch WindowEngineError.permission {
-            showPermissions()
         } catch {
-            let alert = NSAlert()
-            alert.messageText = "Window action unavailable"
-            alert.informativeText = error.localizedDescription
-            alert.runModal()
+            showWindowActionError(error)
+            return false
         }
-        return false
+    }
+
+    private func showWindowActionError(_ error: Error) {
+        if let error = error as? WindowEngineError, case .permission = error {
+            showPermissions()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Window action unavailable"
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
     }
 
     private func placement(for action: Action, current: CGRect, display: WindowDisplay) throws -> SnapDropTarget? {
