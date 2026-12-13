@@ -13,6 +13,14 @@ enum WindowGeometry {
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
+    static func resolve(_ region: CGRect, in bounds: CGRect) -> CGRect {
+        let left = bounds.minX + (region.minX * bounds.width).rounded()
+        let right = bounds.minX + (region.maxX * bounds.width).rounded()
+        let top = bounds.minY + (region.minY * bounds.height).rounded()
+        let bottom = bounds.minY + (region.maxY * bounds.height).rounded()
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
     static func fit(_ frame: CGRect, in bounds: CGRect) -> CGRect {
         CGRect(
             x: min(max(frame.minX, bounds.minX), max(bounds.minX, bounds.maxX - frame.width)),

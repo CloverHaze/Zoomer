@@ -8,7 +8,7 @@ struct WindowDisplay {
 }
 
 enum WindowEngineError: LocalizedError {
-    case permission, noWindow, fullScreen, noDisplay, refused, noHistory
+    case permission, noWindow, fullScreen, noDisplay, noDisplayInDirection, refused, noHistory
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +16,7 @@ enum WindowEngineError: LocalizedError {
         case .noWindow: return "Select a window in another app and try again."
         case .fullScreen: return "Exit full screen before arranging this window."
         case .noDisplay: return "Zoomer couldn’t find a display for this window."
+        case .noDisplayInDirection: return "There’s no display in the selected direction."
         case .refused: return "This window couldn’t be moved or resized as requested."
         case .noHistory: return "There’s no previous frame for this window."
         }
@@ -105,6 +106,27 @@ final class WindowEngine {
             if leftArea != rightArea { return leftArea > rightArea }
             return distance(from: frame, to: $0.frame) < distance(from: frame, to: $1.frame)
         }) else { throw WindowEngineError.noDisplay }
+        return nearest
+    }
+
+    func adjacentDisplay(to source: WindowDisplay, toward direction: DisplayDirection) throws -> WindowDisplay {
+        let candidates = displays.filter { candidate in
+            guard candidate.id != source.id else { return false }
+            switch direction {
+            case .left: return candidate.frame.midX < source.frame.midX
+            case .right: return candidate.frame.midX > source.frame.midX
+            case .above: return candidate.frame.midY < source.frame.midY
+            case .below: return candidate.frame.midY > source.frame.midY
+            }
+        }
+        func distanceToCenter(_ display: WindowDisplay) -> CGFloat {
+            let dx = display.frame.midX - source.frame.midX
+            let dy = display.frame.midY - source.frame.midY
+            return dx * dx + dy * dy
+        }
+        guard let nearest = candidates.min(by: { distanceToCenter($0) < distanceToCenter($1) }) else {
+            throw WindowEngineError.noDisplayInDirection
+        }
         return nearest
     }
 

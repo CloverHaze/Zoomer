@@ -30,3 +30,9 @@ Zoomer opens its permission window at launch when it detects missing access. You
 2. Open Zoomer from the menu bar and choose **Left Half**, **Fill Screen**, or a **Quarters** action. Check that the window stays clear of the menu bar and Dock unless the app enforces a larger minimum.
 3. Choose **Revert** to restore its previous frame. Try arranging two windows and switching between them to confirm each keeps its own history.
 4. Repeat on a second display if available. Try a fullscreen window to verify Zoomer asks you to exit fullscreen before arranging it.
+
+## Custom actions
+
+Choose **Settings…** from the menu bar. Use **+** to add an action, folder, chain, menu header, or separator. Edit names and options in the detail pane and choose **Apply**. Drag rows to reorder or nest them. Drop a nested action onto **Custom** to move it to the top level. Control-click a row to rename, duplicate, wrap, extract, or delete it.
+
+Zoomer saves the tree to `~/Library/Application Support/Zoomer/Actions.json` and lists custom actions in the menu bar. Basic window commands can run from that menu. Global shortcuts, chains, grid overlays, saved layout capture and restore, and related menu actions come online in later milestones.
