@@ -7,6 +7,13 @@ struct WindowDisplay {
     let visibleFrame: CGRect
 }
 
+struct TrafficButtonHit {
+    let window: AXUIElement
+    let control: AXUIElement
+    let button: TrafficButton
+    let frame: CGRect
+}
+
 enum WindowEngineError: LocalizedError {
     case permission, noWindow, fullScreen, noDisplay, noDisplayInDirection, refused, noHistory
 
@@ -47,7 +54,7 @@ final class WindowEngine {
         }
     }
 
-    func frontmostWindow(in application: NSRunningApplication? = nil) throws -> AXUIElement {
+    func frontmostWindow(in application: NSRunningApplication? = nil, allowFullScreen: Bool = false) throws -> AXUIElement {
         try requireAccessibility()
         guard let app = application ?? NSWorkspace.shared.frontmostApplication,
               !app.isTerminated, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
@@ -59,26 +66,68 @@ final class WindowEngine {
                 ?? axElement(attribute(kAXMainWindowAttribute, of: element)) else {
             throw WindowEngineError.noWindow
         }
-        return try eligibleWindow(window)
+        return try eligibleWindow(window, allowFullScreen: allowFullScreen)
     }
 
     func windowUnderMouse() throws -> AXUIElement {
-        try requireAccessibility()
         guard let mouse = CGEvent(source: nil)?.location else { throw WindowEngineError.noWindow }
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.35)
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(mouse.x), Float(mouse.y), &hit) == .success,
-              let element = hit else { throw WindowEngineError.noWindow }
-        if let window = axElement(attribute(kAXWindowAttribute, of: element)) {
-            return try eligibleWindow(window)
+        return try eligibleWindow(containingWindow(of: element(at: mouse)))
+    }
+
+    func trafficButton(at point: CGPoint, matching button: TrafficButton) -> TrafficButtonHit? {
+        guard let element = try? element(at: point) else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success,
+              pid != ProcessInfo.processInfo.processIdentifier,
+              let window = try? eligibleWindow(containingWindow(of: element)) else { return nil }
+        let attributeName: String
+        switch button {
+        case .zoom: attributeName = kAXZoomButtonAttribute
+        case .minimize: attributeName = kAXMinimizeButtonAttribute
+        case .close: attributeName = kAXCloseButtonAttribute
         }
+        guard let control = axElement(attribute(attributeName, of: window)),
+              attribute(kAXEnabledAttribute, of: control) as? Bool != false,
+              let frame = try? frame(of: control), frame.contains(point) else { return nil }
+        return TrafficButtonHit(window: window, control: control, button: button, frame: frame)
+    }
+
+    func refreshedTrafficButton(_ hit: TrafficButtonHit, at point: CGPoint) -> TrafficButtonHit? {
+        guard (try? eligibleWindow(hit.window)) != nil,
+              attribute(kAXEnabledAttribute, of: hit.control) as? Bool != false,
+              let frame = try? frame(of: hit.control), frame.contains(point) else { return nil }
+        return TrafficButtonHit(window: hit.window, control: hit.control, button: hit.button, frame: frame)
+    }
+
+    func toggleFullScreen(_ window: AXUIElement) throws {
+        try requireAccessibility()
+        let fullScreenAttribute = "AXFullScreen"
+        if let fullScreen = attribute(fullScreenAttribute, of: window) as? Bool,
+           AXUIElementSetAttributeValue(window, fullScreenAttribute as CFString,
+                                        fullScreen ? kCFBooleanFalse : kCFBooleanTrue) == .success {
+            return
+        }
+        if let button = axElement(attribute(kAXZoomButtonAttribute, of: window)),
+           AXUIElementPerformAction(button, kAXPressAction as CFString) == .success { return }
+        throw WindowEngineError.refused
+    }
+
+    private func element(at point: CGPoint) throws -> AXUIElement {
+        try requireAccessibility()
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.09)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              let hit else { throw WindowEngineError.noWindow }
+        return hit
+    }
+
+    private func containingWindow(of element: AXUIElement) throws -> AXUIElement {
+        if let window = axElement(attribute(kAXWindowAttribute, of: element)) { return window }
         var ancestor: AXUIElement? = element
-        for _ in 0..<20 {
+        for _ in 0..<12 {
             guard let current = ancestor else { break }
-            if attribute(kAXRoleAttribute, of: current) as? String == kAXWindowRole {
-                return try eligibleWindow(current)
-            }
+            if attribute(kAXRoleAttribute, of: current) as? String == kAXWindowRole { return current }
             ancestor = axElement(attribute(kAXParentAttribute, of: current))
         }
         throw WindowEngineError.noWindow
@@ -178,7 +227,7 @@ final class WindowEngine {
         return actual
     }
 
-    private func eligibleWindow(_ window: AXUIElement) throws -> AXUIElement {
+    private func eligibleWindow(_ window: AXUIElement, allowFullScreen: Bool = false) throws -> AXUIElement {
         try requireAccessibility()
         var pid: pid_t = 0
         guard AXUIElementGetPid(window, &pid) == .success,
@@ -186,7 +235,7 @@ final class WindowEngine {
               attribute(kAXMinimizedAttribute, of: window) as? Bool != true else {
             throw WindowEngineError.noWindow
         }
-        guard attribute("AXFullScreen", of: window) as? Bool != true else {
+        guard allowFullScreen || attribute("AXFullScreen", of: window) as? Bool != true else {
             throw WindowEngineError.fullScreen
         }
         return window

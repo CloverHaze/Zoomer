@@ -36,3 +36,9 @@ Zoomer opens its permission window at launch when it detects missing access. You
 Choose **Settings…** from the menu bar. Use **+** to add an action, folder, chain, menu header, or separator. Edit names and options in the detail pane and choose **Apply**. Drag rows to reorder or nest them. Drop a nested action onto **Custom** to move it to the top level. Control-click a row to rename, duplicate, wrap, extract, or delete it.
 
 Zoomer saves the tree to `~/Library/Application Support/Zoomer/Actions.json` and lists custom actions in the menu bar. Basic window commands can run from that menu. Global shortcuts, chains, grid overlays, saved layout capture and restore, and related menu actions come online in later milestones.
+
+## Hover palette
+
+Hover over a window’s green button. Click an icon to arrange that window, or drag across the palette’s grid to select its destination. Hold **Command ⌘** while hovering over the green button to switch between Zoomer and the macOS Zoom menu.
+
+In **Settings… → Palette**, choose the traffic-light button, delay, size, and the action for a green-button click. Choose **Do nothing** to disable the usual full-screen click, or **Fill screen** to fill the usable display. Click a cell to assign a built-in action, a custom action, or a folder submenu. Choose **None** to clear it. The editor has 66 positions and accepts up to 61 assigned cells.

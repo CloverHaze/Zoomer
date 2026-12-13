@@ -71,6 +71,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     private var hosted: NSView?
     var onPermissions: (() -> Void)?
     var onActionsChanged: (() -> Void)?
+    var onPaletteChanged: (() -> Void)?
 
     init(store: ActionStore) {
         self.store = store
@@ -327,6 +328,11 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
                     })
                     return
                 }
+            case .page(.palette):
+                show(PaletteEditor(state: PaletteEditor.State(store: store, onChange: { [weak self] in
+                    self?.onPaletteChanged?()
+                })))
+                return
             case let .page(page):
                 show(message(title: page.rawValue, body: page.phase))
                 return

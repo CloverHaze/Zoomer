@@ -19,8 +19,8 @@ targets:
         INFOPLIST_KEY_LSUIElement: YES
         ENABLE_APP_SANDBOX: NO
         ENABLE_HARDENED_RUNTIME: YES
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.3.0"
+        CURRENT_PROJECT_VERSION: "3"
   ZoomerTests:
     type: bundle.unit-test
     platform: macOS

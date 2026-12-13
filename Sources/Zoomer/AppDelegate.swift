@@ -1,9 +1,10 @@
+import ApplicationServices
 import AppKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private enum Action {
-        case fill, center, revert
+        case fill, center, revert, fullScreen
         case zone(columns: Int, rows: Int, x: Int, y: Int)
         case move(dx: CGFloat, dy: CGFloat)
         case resize(factor: CGFloat)
@@ -12,10 +13,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let engine = WindowEngine()
     private let store = ActionStore()
+    private struct PaletteMenuSelection {
+        let action: CustomAction
+        let select: (CustomAction) -> Void
+    }
+
+    private lazy var palette: PaletteController = {
+        let controller = PaletteController(engine: engine, store: store)
+        controller.canRunAction = { [weak self] in self?.operation(for: $0.configuration) != nil }
+        controller.onAction = { [weak self] action, window in
+            guard let self, let operation = self.operation(for: action.configuration) else { return }
+            self.run(operation, on: window)
+        }
+        controller.onCommand = { [weak self] command, window in self?.runPaletteCommand(command, on: window) }
+        controller.onRegion = { [weak self] region, window in self?.run(.region(region), on: window) }
+        controller.makeMenu = { [weak self] actions, select in
+            let menu = NSMenu()
+            self?.addCustomActions(actions, to: menu, paletteSelect: select)
+            return menu
+        }
+        return controller
+    }()
     private lazy var settings: SettingsWindow = {
         let controller = SettingsWindow(store: store)
         controller.onPermissions = { [weak self] in self?.showPermissions() }
-        controller.onActionsChanged = { [weak self] in self?.refreshMenu() }
+        controller.onActionsChanged = { [weak self] in
+            self?.refreshMenu()
+            self?.palette.reset()
+        }
+        controller.onPaletteChanged = { [weak self] in self?.palette.reset() }
         return controller
     }()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -27,8 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image?.isTemplate = true
         statusItem.button?.toolTip = "Zoomer"
         refreshMenu()
+        palette.start()
         if PermissionsWindow.needsSetup { permissions.showWindow(nil) }
     }
+
+    func applicationWillTerminate(_ notification: Notification) { palette.stop() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showSettings()
@@ -82,7 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return menu
     }
 
-    private func addCustomActions(_ actions: [CustomAction], to menu: NSMenu) {
+    private func addCustomActions(_ actions: [CustomAction], to menu: NSMenu,
+                                  paletteSelect: ((CustomAction) -> Void)? = nil) {
         menu.autoenablesItems = false
         for action in actions {
             switch action.kind {
@@ -95,13 +125,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .folder:
                 let folder = NSMenuItem(title: action.title, action: nil, keyEquivalent: "")
                 let submenu = NSMenu(title: action.title)
-                addCustomActions(action.children, to: submenu)
+                addCustomActions(action.children, to: submenu, paletteSelect: paletteSelect)
                 folder.submenu = submenu
                 folder.isEnabled = !action.children.isEmpty
                 menu.addItem(folder)
             default:
                 let entry: NSMenuItem
-                if let operation = operation(for: action.configuration) {
+                if let paletteSelect, operation(for: action.configuration) != nil || action.kind == .useGrid {
+                    entry = NSMenuItem(title: action.title, action: #selector(runPaletteItem(_:)), keyEquivalent: "")
+                    entry.target = self
+                    entry.representedObject = PaletteMenuSelection(action: action, select: paletteSelect)
+                } else if let operation = operation(for: action.configuration) {
                     entry = item(action.title, operation)
                 } else {
                     entry = NSMenuItem(title: action.title, action: nil, keyEquivalent: "")
@@ -124,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case let .grow(percent): return .resize(factor: 1 + CGFloat(percent) / 100)
         case let .shrink(percent): return .resize(factor: 1 - CGFloat(percent) / 100)
         case .revert: return .revert
+        case .toggleFullScreen: return .fullScreen
         default: return nil
         }
     }
@@ -147,10 +182,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showPermissions() { permissions.showWindow(nil) }
 
+    @objc private func runPaletteItem(_ sender: NSMenuItem) {
+        guard let selection = sender.representedObject as? PaletteMenuSelection else { return }
+        selection.select(selection.action)
+    }
+
+    private func runPaletteCommand(_ command: PaletteCommand, on window: AXUIElement) {
+        if let region = command.region {
+            run(.region(region), on: window)
+            return
+        }
+        let action: Action
+        switch command {
+        case .center: action = .center
+        case .grow: action = .resize(factor: 1.10)
+        case .shrink: action = .resize(factor: 0.90)
+        case .revert: action = .revert
+        case .fullScreen: action = .fullScreen
+        default: return
+        }
+        run(action, on: window)
+    }
+
     @objc private func run(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? Action else { return }
+        run(action)
+    }
+
+    private func run(_ action: Action, on hoveredWindow: AXUIElement? = nil) {
         do {
-            let window = try engine.frontmostWindow(in: targetApplication)
+            let allowFullScreen: Bool
+            if case .fullScreen = action { allowFullScreen = true } else { allowFullScreen = false }
+            let window = try hoveredWindow ?? engine.frontmostWindow(in: targetApplication, allowFullScreen: allowFullScreen)
+            if allowFullScreen {
+                try engine.toggleFullScreen(window)
+                return
+            }
             let current = try engine.frame(of: window)
             let display = try engine.display(for: current)
             var bounds = display.visibleFrame
@@ -158,6 +225,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch action {
             case .revert:
                 try engine.revert(window)
+                return
+            case .fullScreen:
                 return
             case .fill:
                 destination = bounds

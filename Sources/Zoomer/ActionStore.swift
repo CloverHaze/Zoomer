@@ -118,12 +118,14 @@ final class ActionStore {
     private struct Document: Codable {
         let version: Int
         let tree: ActionTree
+        let palette: PaletteSettings?
     }
 
     private struct VersionHeader: Decodable { let version: Int }
 
     private let fileURL: URL
     private(set) var tree = ActionTree()
+    private(set) var palette = PaletteSettings()
     private(set) var loadError: Error?
 
     convenience init() {
@@ -141,7 +143,11 @@ final class ActionStore {
             }
             let document = try decoder.decode(Document.self, from: data)
             try document.tree.validate()
+            var preferences = document.palette ?? PaletteSettings()
+            try preferences.validate()
+            preferences.removeMissingActions { document.tree.action($0) != nil }
             tree = document.tree
+            palette = preferences
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             // Start with an empty library on first launch.
         } catch {
@@ -156,13 +162,29 @@ final class ActionStore {
         let result = try edit(&candidate)
         guard candidate != tree else { return result }
         try candidate.validate()
+        var preferences = palette
+        preferences.removeMissingActions { candidate.action($0) != nil }
+        try save(tree: candidate, palette: preferences)
+        return result
+    }
+
+    func editPalette(_ edit: (inout PaletteSettings) throws -> Void) throws {
+        if let loadError { throw loadError }
+        var candidate = palette
+        try edit(&candidate)
+        guard candidate != palette else { return }
+        try candidate.validate()
+        try save(tree: tree, palette: candidate)
+    }
+
+    private func save(tree: ActionTree, palette: PaletteSettings) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(Document(version: 1, tree: candidate))
+        let data = try encoder.encode(Document(version: 1, tree: tree, palette: palette))
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)
-        tree = candidate
-        return result
+        self.tree = tree
+        self.palette = palette
     }
 }

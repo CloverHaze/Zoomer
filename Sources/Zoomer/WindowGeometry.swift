@@ -21,6 +21,13 @@ enum WindowGeometry {
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 
+    static func paletteFrame(size: CGSize, near button: CGRect, in bounds: CGRect) -> CGRect {
+        let below = button.maxY + 1
+        let above = button.minY - size.height - 1
+        let y = below + size.height <= bounds.maxY ? below : (above >= bounds.minY ? above : below)
+        return fit(CGRect(origin: CGPoint(x: button.minX - 8, y: y), size: size), in: bounds)
+    }
+
     static func fit(_ frame: CGRect, in bounds: CGRect) -> CGRect {
         CGRect(
             x: min(max(frame.minX, bounds.minX), max(bounds.minX, bounds.maxX - frame.width)),
