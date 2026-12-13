@@ -19,6 +19,26 @@
 
 Zoomer brings window placement, snapping, and saved layouts together in a small native macOS app. Build a personal library of actions and run it from the menu bar, a keyboard controller, window controls, or screen edges.
 
+## Screenshots
+
+<!-- Add app screenshots here -->
+
+## Download & Install
+
+1. Download the latest `Zoomer.dmg` from [GitHub Releases](https://github.com/CloverHaze/Zoomer/releases/latest).
+2. Open `Zoomer.dmg` and drag **Zoomer.app** into **Applications**.
+3. On first launch, macOS Gatekeeper may warn that the app is from an unidentified developer (unsigned):
+   - Right-click **Zoomer.app** in Applications and choose **Open**, then confirm **Open** (or go to **System Settings → Privacy & Security → Open Anyway**).
+   - If macOS still blocks it, run:
+     ```sh
+     xattr -cr /Applications/Zoomer.app
+     ```
+
+### System Requirements
+
+- macOS 13 (Ventura) or later
+- Apple Silicon (arm64) and Intel (x86_64) — Universal binary
+
 ## Features
 
 - **Place windows:** select a screen region, use a configurable grid, or snap a dragged window to an edge or corner.
@@ -39,7 +59,7 @@ Zoomer uses the macOS Accessibility API to find and arrange windows. Some apps l
 - Xcode 15 or later with Swift 5.9 or later
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 
-### Build
+### Build from Source
 
 ```sh
 xcodegen generate
@@ -47,6 +67,13 @@ xcodebuild -project Zoomer.xcodeproj -scheme Zoomer -configuration Debug \
   -derivedDataPath .build/xcode build
 open .build/xcode/Build/Products/Debug/Zoomer.app
 ```
+
+To build a universal release `.dmg` locally:
+
+```sh
+./scripts/build_dmg.sh 1.0.0
+```
+This outputs `build/releases/Zoomer.dmg`.
 
 ### Permissions
 
@@ -90,3 +117,7 @@ xcodebuild -project Zoomer.xcodeproj -scheme Zoomer -destination 'platform=macOS
 ```
 
 Some window actions require an interactive desktop session and Accessibility permission; unit tests cover geometry, persistence, and action behavior.
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for details.
