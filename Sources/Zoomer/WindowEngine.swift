@@ -18,6 +18,7 @@ struct TrafficButtonHit {
 
 enum WindowEngineError: LocalizedError {
     case permission, noWindow, fullScreen, noDisplay, noDisplayInDirection, refused, noHistory
+    case noLayoutWindows, partialLayout(Int, Int), emptyChain
 
     var errorDescription: String? {
         switch self {
@@ -28,6 +29,9 @@ enum WindowEngineError: LocalizedError {
         case .noDisplayInDirection: return "There’s no display in the selected direction."
         case .refused: return "This window couldn’t be moved or resized as requested."
         case .noHistory: return "There’s no previous frame for this window."
+        case .noLayoutWindows: return "No open windows match this saved layout."
+        case let .partialLayout(placed, total): return "Zoomer placed \(placed) of \(total) saved windows."
+        case .emptyChain: return "Add an action to the chain before running it."
         }
     }
 }
@@ -41,6 +45,24 @@ final class WindowEngine {
 
     private var history: [AXUIElement: History] = [:]
     private var revision: UInt64 = 0
+    private var recentWindows: [AXUIElement] = []
+
+    private struct VisibleWindow {
+        let element: AXUIElement
+        let saved: SavedWindow
+    }
+
+    var recentExternalWindow: AXUIElement? {
+        recentWindows.first { (try? frame(of: eligibleWindow($0))) != nil }
+    }
+
+    func recordFocusedWindow() {
+        guard let focused = try? frontmostWindow() else { return }
+        if let first = recentWindows.first, CFEqual(first, focused) { return }
+        recentWindows.removeAll { CFEqual($0, focused) }
+        recentWindows.insert(focused, at: 0)
+        if recentWindows.count > 128 { recentWindows.removeLast() }
+    }
 
     var displays: [WindowDisplay] {
         let screens = NSScreen.screens
@@ -81,10 +103,47 @@ final class WindowEngine {
     }
 
     func captureVisibleWindows() throws -> [SavedWindow] {
+        try visibleWindows().map(\.saved)
+    }
+
+    func restoreLayout(_ layout: SavedLayout, active: AXUIElement) throws {
+        let captured = layout.activeWindows
+        guard !captured.isEmpty else { throw WindowEngineError.noLayoutWindows }
+        var candidates = try visibleWindows()
+        if layout.matching == .anyWindowActiveFirst {
+            let order = [active] + recentWindows
+            let ranks = order.enumerated().reduce(into: [AXUIElement: Int]()) { map, element in
+                if map[element.element] == nil { map[element.element] = element.offset }
+            }
+            candidates = candidates.enumerated().sorted {
+                let left = ranks[$0.element.element] ?? (order.count + $0.offset)
+                let right = ranks[$1.element.element] ?? (order.count + $1.offset)
+                return left < right
+            }.map(\.element)
+        }
+        let mappings = LayoutMatcher.match(captured, to: candidates.map(\.saved), mode: layout.matching)
+        guard !mappings.isEmpty else { throw WindowEngineError.noLayoutWindows }
+        let preferred = try display(for: frame(of: active)).snapDisplay
+        let displays = displays.map(\.snapDisplay)
+        var placed = 0
+        for mapping in mappings {
+            guard let destination = SnapGeometry.dropTarget(for: captured[mapping.savedIndex],
+                adapting: layout.adaptToDisplays, displays: displays, preferred: preferred) else { continue }
+            do {
+                try setFrame(destination.frame, for: candidates[mapping.currentIndex].element, inside: destination.bounds)
+                placed += 1
+            } catch {
+                continue
+            }
+        }
+        if placed < captured.count { throw WindowEngineError.partialLayout(placed, captured.count) }
+    }
+
+    private func visibleWindows() throws -> [VisibleWindow] {
         try requireAccessibility()
         guard let infos = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                      kCGNullWindowID) as? [[String: Any]] else { return [] }
-        var saved: [SavedWindow] = []
+        var saved: [VisibleWindow] = []
         var windowsByPID: [pid_t: [AXUIElement]] = [:]
         var used = Set<AXUIElement>()
         for info in infos {
@@ -106,13 +165,14 @@ final class WindowEngine {
                   let frame = try? frame(of: window), let display = try? display(for: frame) else { continue }
             used.insert(window)
             let obstructed = saved.contains { prior in
-                let intersection = prior.frame.intersection(frame)
+                let intersection = prior.saved.frame.intersection(frame)
                 return !intersection.isNull && intersection.width > 2 && intersection.height > 2
             }
-            saved.append(SavedWindow(frame: frame, displayFrame: display.visibleFrame, displayID: display.id,
-                                     bundleIdentifier: app.bundleIdentifier,
-                                     title: attribute(kAXTitleAttribute, of: window) as? String,
-                                     appWindowIndex: match.offset, isObstructed: obstructed))
+            let entry = SavedWindow(frame: frame, displayFrame: display.visibleFrame, displayID: display.id,
+                                    bundleIdentifier: app.bundleIdentifier,
+                                    title: attribute(kAXTitleAttribute, of: window) as? String,
+                                    appWindowIndex: match.offset, isObstructed: obstructed)
+            saved.append(VisibleWindow(element: window, saved: entry))
         }
         return saved
     }

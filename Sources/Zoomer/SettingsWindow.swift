@@ -68,6 +68,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     var onSnapChanged: (() -> Void)?
     var onInputChanged: (() -> Void)?
     var captureWindows: (() throws -> [SavedWindow])?
+    var captureWindowSize: (() throws -> CGSize)?
 
     init(store: ActionStore) {
         self.store = store
@@ -310,7 +311,8 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
             switch node.content {
             case let .action(id):
                 if let action = store.tree.action(id) {
-                    show(ActionEditor(action: action, renameOnAppear: rename, captureWindows: captureWindows) { [weak self] draft in
+                    show(ActionEditor(action: action, renameOnAppear: rename, captureWindows: captureWindows,
+                                      captureWindowSize: captureWindowSize) { [weak self] draft in
                         guard let self else { return }
                         var updated = draft
                         guard let current = self.store.tree.action(draft.id) else { throw ActionStoreError.invalidTree }
@@ -406,10 +408,25 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
             item.representedObject = Addition(kind: kind, parent: parent)
             menu.addItem(item)
         }
+        let examples = NSMenu(title: "Example Chains")
+        for preset in ChainPreset.allCases {
+            let item = NSMenuItem(title: preset.rawValue, action: #selector(addAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = Addition(kind: .chain, parent: parent, preset: preset)
+            examples.addItem(item)
+        }
+        let branch = NSMenuItem(title: "Example Chains", action: nil, keyEquivalent: "")
+        branch.submenu = examples
+        menu.addItem(.separator())
+        menu.addItem(branch)
         return menu
     }
 
-    private struct Addition { let kind: ActionKind; let parent: UUID? }
+    private struct Addition {
+        let kind: ActionKind
+        let parent: UUID?
+        var preset: ChainPreset?
+    }
 
     @objc private func addMenu(_ sender: NSButton) {
         var parent: UUID?
@@ -422,7 +439,7 @@ final class SettingsWindow: NSWindowController, NSOutlineViewDataSource, NSOutli
     @objc private func addAction(_ sender: NSMenuItem) {
         guard let addition = sender.representedObject as? Addition else { return }
         edit {
-            let action = CustomAction(addition.kind)
+            let action = addition.preset?.makeAction() ?? CustomAction(addition.kind)
             try store.edit { try $0.add(action, to: addition.parent) }
             reload(selecting: action.id, reveal: addition.parent)
             onActionsChanged?()

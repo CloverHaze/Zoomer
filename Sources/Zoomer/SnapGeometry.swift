@@ -47,26 +47,30 @@ enum SnapGeometry {
 
     static func dropTargets(for layout: SavedLayout, displays: [SnapDisplay],
                             preferred: SnapDisplay) -> [SnapDropTarget] {
-        layout.windows.compactMap { saved in
-            if saved.isObstructed && (layout.unobstructedOnly || !layout.includesOverlappingWindows) { return nil }
-            let source = saved.displayFrame
-            guard source.width > 0, source.height > 0, saved.frame.width > 0, saved.frame.height > 0 else { return nil }
-            let bounds = (displays.first { $0.id == saved.displayID } ?? preferred).visibleFrame
-            let offset = saved.frame.origin - source.origin
-            let frame: CGRect
-            if layout.adaptToDisplays {
-                frame = WindowGeometry.resolve(CGRect(
-                    x: offset.x / source.width, y: offset.y / source.height,
-                    width: saved.frame.width / source.width, height: saved.frame.height / source.height
-                ), in: bounds)
-            } else {
-                frame = CGRect(x: bounds.minX + offset.x, y: bounds.minY + offset.y,
-                               width: saved.frame.width, height: saved.frame.height)
-            }
-            let size = CGSize(width: min(frame.width, bounds.width), height: min(frame.height, bounds.height))
-            return SnapDropTarget(frame: WindowGeometry.fit(CGRect(origin: frame.origin, size: size), in: bounds),
-                                  bounds: bounds)
+        layout.activeWindows.compactMap {
+            dropTarget(for: $0, adapting: layout.adaptToDisplays, displays: displays, preferred: preferred)
         }
+    }
+
+    static func dropTarget(for saved: SavedWindow, adapting: Bool, displays: [SnapDisplay],
+                           preferred: SnapDisplay) -> SnapDropTarget? {
+        let source = saved.displayFrame
+        guard source.width > 0, source.height > 0, saved.frame.width > 0, saved.frame.height > 0 else { return nil }
+        let bounds = (displays.first { $0.id == saved.displayID } ?? preferred).visibleFrame
+        let offset = saved.frame.origin - source.origin
+        let frame: CGRect
+        if adapting {
+            frame = WindowGeometry.resolve(CGRect(
+                x: offset.x / source.width, y: offset.y / source.height,
+                width: saved.frame.width / source.width, height: saved.frame.height / source.height
+            ), in: bounds)
+        } else {
+            frame = CGRect(x: bounds.minX + offset.x, y: bounds.minY + offset.y,
+                           width: saved.frame.width, height: saved.frame.height)
+        }
+        let size = CGSize(width: min(frame.width, bounds.width), height: min(frame.height, bounds.height))
+        return SnapDropTarget(frame: WindowGeometry.fit(CGRect(origin: frame.origin, size: size), in: bounds),
+                              bounds: bounds)
     }
 
     static func didResize(from first: CGRect, to second: CGRect) -> Bool {

@@ -184,7 +184,7 @@ struct SavedLayoutPreview: View {
                 let oy = (available.height - extent.height * scale) / 2
                 ForEach(Array(layout.windows.enumerated().reversed()), id: \.offset) { index, window in
                     RoundedRectangle(cornerRadius: 5)
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(window.isObstructed ? 0.55 : 0.9))
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(layout.includes(window) ? 0.9 : 0.20))
                         .overlay {
                             Text("\(index + 1)").font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)

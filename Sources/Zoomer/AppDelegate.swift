@@ -9,10 +9,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case move(dx: CGFloat, dy: CGFloat)
         case resize(factor: CGFloat)
         case fixedSize(CGSize), region(CGRect), edge(WindowAnchor), display(DisplayDirection)
+        case custom(CustomAction)
     }
 
     private let engine = WindowEngine()
     private let store = ActionStore()
+    private var focusTimer: Timer?
+    private var chainProgress = ChainProgress<AXUIElement>()
+    private var combinedChains: Set<UUID> = []
     private struct PaletteMenuSelection {
         let action: CustomAction
         let select: (CustomAction) -> Void
@@ -20,9 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private lazy var palette: PaletteController = {
         let controller = PaletteController(engine: engine, store: store)
-        controller.canRunAction = { [weak self] in self?.operation(for: $0.configuration) != nil }
+        controller.canRunAction = { [weak self] in self?.operation(for: $0) != nil }
         controller.onAction = { [weak self] action, window in
-            guard let self, let operation = self.operation(for: action.configuration) else { return }
+            guard let self, let operation = self.operation(for: action) else { return }
             self.run(operation, on: window)
         }
         controller.onCommand = { [weak self] command, window in self?.runPaletteCommand(command, on: window) }
@@ -45,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var snap: SnapController = {
         let controller = SnapController(engine: engine, store: store)
         controller.previewAction = { [weak self] action, frame, display in
-            guard let self, let operation = self.operation(for: action.configuration) else { return nil }
+            guard let self, let operation = self.operation(for: action) else { return nil }
             return try? self.placement(for: operation, current: frame, display: display)
         }
         controller.onAction = { [weak self] action, window, original in
@@ -56,16 +60,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let menu = NSMenu()
             self.addCustomActions(actions, to: menu, paletteSelect: { [weak self] action in
                 self?.runSnapAction(action, for: window, from: original)
-            }, includesPaletteGrid: false)
+            })
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }
         return controller
     }()
     private lazy var keyboard: KeyboardController = {
         let controller = KeyboardController(engine: engine, store: store)
-        controller.canRunAction = { [weak self] action in self?.operation(for: action.configuration) != nil }
+        controller.canRunAction = { [weak self] action in self?.operation(for: action) != nil }
         controller.onAction = { [weak self] action, window in
-            guard let self, let operation = self.operation(for: action.configuration) else { return }
+            guard let self, let operation = self.operation(for: action) else { return }
             self.run(operation, on: window)
         }
         controller.onCommand = { [weak self] command, window in self?.runKeyboardCommand(command, on: window) }
@@ -89,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.palette.reset()
             self?.snap.cancel()
             self?.keyboard.close()
+            self?.chainProgress.reset()
         }
         controller.onPaletteChanged = { [weak self] in self?.palette.reset() }
         controller.onSnapChanged = { [weak self] in self?.snap.cancel() }
@@ -97,6 +102,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.keyboard.close()
         }
         controller.captureWindows = { [weak self] in try self?.engine.captureVisibleWindows() ?? [] }
+        controller.captureWindowSize = { [weak self] in
+            guard let self else { throw WindowEngineError.noWindow }
+            let window = (try? self.engine.frontmostWindow()) ?? self.engine.recentExternalWindow
+            guard let window else { throw WindowEngineError.noWindow }
+            return try self.engine.frame(of: window).size
+        }
         return controller
     }()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -112,6 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         snap.start()
         keyboard.start()
         hover.start()
+        let focusTimer = Timer(timeInterval: 0.65, target: self, selector: #selector(trackFocus), userInfo: nil, repeats: true)
+        focusTimer.tolerance = 0.1
+        RunLoop.main.add(focusTimer, forMode: .common)
+        self.focusTimer = focusTimer
+        trackFocus()
         if PermissionsWindow.needsSetup { permissions.showWindow(nil) }
     }
 
@@ -120,7 +136,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         snap.stop()
         hover.stop()
         keyboard.stop()
+        focusTimer?.invalidate()
+        focusTimer = nil
     }
+
+    @objc private func trackFocus() { engine.recordFocusedWindow() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showSettings()
@@ -157,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item("Grow", .resize(factor: 1.10)), item("Shrink", .resize(factor: 0.90))
         ])
         menu.addItem(item("Revert", .revert))
+        menu.addItem(item("Use Grid", .custom(CustomAction(.useGrid))))
         if !store.tree.roots.isEmpty {
             menu.addItem(.separator())
             addCustomActions(store.tree.roots, to: menu)
@@ -175,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func addCustomActions(_ actions: [CustomAction], to menu: NSMenu,
-                                  paletteSelect: ((CustomAction) -> Void)? = nil, includesPaletteGrid: Bool = true) {
+                                  paletteSelect: ((CustomAction) -> Void)? = nil) {
         menu.autoenablesItems = false
         for action in actions {
             switch action.kind {
@@ -188,18 +209,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .folder:
                 let folder = NSMenuItem(title: action.title, action: nil, keyEquivalent: "")
                 let submenu = NSMenu(title: action.title)
-                addCustomActions(action.children, to: submenu, paletteSelect: paletteSelect,
-                                 includesPaletteGrid: includesPaletteGrid)
+                addCustomActions(action.children, to: submenu, paletteSelect: paletteSelect)
                 folder.submenu = submenu
                 folder.isEnabled = !action.children.isEmpty
                 menu.addItem(folder)
             default:
                 let entry: NSMenuItem
-                if let paletteSelect, operation(for: action.configuration) != nil || (includesPaletteGrid && action.kind == .useGrid) {
+                if let paletteSelect, operation(for: action) != nil {
                     entry = NSMenuItem(title: action.title, action: #selector(runPaletteItem(_:)), keyEquivalent: "")
                     entry.target = self
                     entry.representedObject = PaletteMenuSelection(action: action, select: paletteSelect)
-                } else if let operation = operation(for: action.configuration) {
+                } else if let operation = operation(for: action) {
                     entry = item(action.title, operation)
                 } else {
                     entry = NSMenuItem(title: action.title, action: nil, keyEquivalent: "")
@@ -211,8 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func operation(for configuration: ActionConfiguration) -> Action? {
-        switch configuration {
+    private func operation(for action: CustomAction) -> Action? {
+        switch action.configuration {
         case let .move(dx, dy): return .move(dx: CGFloat(dx), dy: CGFloat(dy))
         case let .resize(width, height): return .fixedSize(CGSize(width: width, height: height))
         case let .moveAndResize(region): return .region(region)
@@ -223,6 +243,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case let .shrink(percent): return .resize(factor: 1 - CGFloat(percent) / 100)
         case .revert: return .revert
         case .toggleFullScreen: return .fullScreen
+        case .useGrid: return .custom(action)
+        case let .layout(layout): return layout.activeWindows.isEmpty ? nil : .custom(action)
+        case .chain: return action.children.isEmpty ? nil : .custom(action)
         default: return nil
         }
     }
@@ -270,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .revert: action = .revert
         case .fill: action = .fill
         case .center: action = .center
+        case .grid: action = .custom(CustomAction(.useGrid))
         }
         run(action, on: window)
     }
@@ -286,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .shrink: action = .resize(factor: 0.90)
         case .revert: action = .revert
         case .fullScreen: action = .fullScreen
+        case .grid: action = .custom(CustomAction(.useGrid))
         default: return
         }
         run(action, on: window)
@@ -297,8 +322,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func runSnapAction(_ action: CustomAction, for window: AXUIElement, from original: CGRect) {
-        guard let operation = operation(for: action.configuration) else { return }
-        if run(operation, on: window, previousFrame: original) {
+        guard let operation = operation(for: action) else { return }
+        if case .custom = operation {
+            execute(action, on: window, previousFrame: original) { [weak self] succeeded in
+                if succeeded, action.kind != .layout { self?.snap.recordSnap(window, from: original) }
+            }
+        } else if run(operation, on: window, previousFrame: original) {
             switch operation {
             case .revert, .fullScreen: break
             default: snap.recordSnap(window, from: original)
@@ -317,6 +346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try engine.revert(window)
             case .fullScreen:
                 try engine.toggleFullScreen(window)
+            case let .custom(action):
+                execute(action, on: window, previousFrame: previousFrame) { _ in }
             default:
                 let current = try engine.frame(of: window)
                 let display = try engine.display(for: current)
@@ -327,6 +358,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch {
             showWindowActionError(error)
             return false
+        }
+    }
+
+    private func execute(_ action: CustomAction, on window: AXUIElement, previousFrame: CGRect? = nil,
+                         complete: @escaping (Bool) -> Void) {
+        do {
+            switch action.configuration {
+            case let .useGrid(landscape, portrait):
+                let display = try engine.display(for: engine.frame(of: window))
+                keyboard.close()
+                palette.selectGrid(on: display.id, landscape: landscape, portrait: portrait, onCancel: { complete(false) }) {
+                    [weak self] target in
+                    guard let self else { complete(false); return }
+                    do {
+                        try self.engine.setFrame(target.frame, for: window, inside: target.bounds, previousFrame: previousFrame)
+                        complete(true)
+                    } catch {
+                        self.showWindowActionError(error)
+                        complete(false)
+                    }
+                }
+            case let .layout(layout):
+                let active = (try? engine.frontmostWindow()) ?? window
+                try engine.restoreLayout(layout, active: active)
+                complete(true)
+            case let .chain(mode, scope):
+                try runChain(action, mode: mode, scope: scope, on: window, previousFrame: previousFrame, complete: complete)
+            default:
+                guard let primitive = operation(for: action) else { complete(false); return }
+                complete(run(primitive, on: window, previousFrame: previousFrame))
+            }
+        } catch {
+            showWindowActionError(error)
+            complete(false)
+        }
+    }
+
+    private func runChain(_ chain: CustomAction, mode: ChainMode, scope: ChainScope, on window: AXUIElement,
+                          previousFrame: CGRect?, complete: @escaping (Bool) -> Void) throws {
+        if mode == .loop {
+            let actions = chain.children.filter { operation(for: $0) != nil }
+            guard !actions.isEmpty else { throw WindowEngineError.emptyChain }
+            let ids = actions.map(\.id)
+            guard let (key, index) = chainProgress.begin(chain: chain.id, window: window, scope: scope, actions: ids)
+            else { complete(false); return }
+            execute(actions[index], on: window, previousFrame: previousFrame) { [weak self] succeeded in
+                self?.chainProgress.end(key, index: index, actions: ids, succeeded: succeeded)
+                complete(succeeded)
+            }
+        } else {
+            let segments = CombinedChain.segments(for: chain.children)
+            guard !segments.isEmpty else { throw WindowEngineError.emptyChain }
+            guard combinedChains.insert(chain.id).inserted else { complete(false); return }
+            runSegments(segments[...], on: window, previousFrame: previousFrame) { [weak self] succeeded in
+                self?.combinedChains.remove(chain.id)
+                complete(succeeded)
+            }
+        }
+    }
+
+    private func runSegments(_ segments: ArraySlice<CombinedChain.Segment>, on window: AXUIElement,
+                             previousFrame: CGRect?, complete: @escaping (Bool) -> Void) {
+        guard let segment = segments.first else { complete(true); return }
+        let next: (Bool) -> Void = { [weak self] succeeded in
+            guard succeeded, let self else { complete(false); return }
+            self.runSegments(segments.dropFirst(), on: window, previousFrame: nil, complete: complete)
+        }
+        switch segment {
+        case let .standalone(action):
+            execute(action, on: window, previousFrame: previousFrame, complete: next)
+        case let .placement(actions):
+            do {
+                var frame = try engine.frame(of: window)
+                var result: SnapDropTarget?
+                for action in actions {
+                    guard let operation = operation(for: action) else { continue }
+                    let display = try engine.display(for: frame)
+                    if let destination = try placement(for: operation, current: frame, display: display) {
+                        frame = destination.frame
+                        result = destination
+                    }
+                }
+                if let result {
+                    try engine.setFrame(result.frame, for: window, inside: result.bounds, previousFrame: previousFrame)
+                }
+                next(true)
+            } catch {
+                showWindowActionError(error)
+                next(false)
+            }
         }
     }
 
@@ -345,7 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var bounds = display.visibleFrame
         let destination: CGRect
         switch action {
-        case .revert, .fullScreen:
+        case .revert, .fullScreen, .custom:
             return nil
         case .fill:
             destination = bounds

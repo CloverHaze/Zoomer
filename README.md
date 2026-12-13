@@ -35,7 +35,7 @@ Zoomer opens its permission window at launch when it detects missing access. You
 
 Choose **Settings…** from the menu bar. Use **+** to add an action, folder, chain, menu header, or separator. Edit names and options in the detail pane and choose **Apply**. Drag rows to reorder or nest them. Drop a nested action onto **Custom** to move it to the top level. Control-click a row to rename, duplicate, wrap, extract, or delete it.
 
-Zoomer saves the tree to `~/Library/Application Support/Zoomer/Actions.json` and lists custom actions in the menu bar. Basic window commands can run from that menu. Global shortcuts, chains, grid overlays, saved layout capture and restore, and related menu actions come online in later milestones.
+Zoomer saves the tree to `~/Library/Application Support/Zoomer/Actions.json` and lists custom actions in the menu bar. Run window commands, chains, grids, and saved layouts from that menu or through the keyboard controller.
 
 ## Hover palette
 
@@ -63,9 +63,16 @@ Press **Control–Option–Space** to open the window controller or **Control–
 | Return | Revert |
 | Space | Fill the usable display |
 | Tab | Center |
+| G | Open the full-screen grid |
 | Up/Down in the action list | Select an action |
 | Right/Return in the action list | Open a folder or run an action |
 | Left in the action list | Go back |
 | Esc | Close the controller |
 
 An assigned single key works inside the controller. Assigned hotkeys work globally for supported custom actions.
+
+## Full-screen grid, chains, and layouts
+
+- Choose **Use Grid** from the menu bar or press **G** in the keyboard controller. Click a cell or drag across several cells to move and resize the active window. **Esc** cancels. A custom Use Grid action can use different column and row counts on landscape and portrait displays.
+- Add a **Chain** in Settings and drag actions into it. Combined chains apply consecutive move and resize steps in one window change. Loop chains advance by one action after each successful invocation, with independent positions per window or one shared position. **+ → Example Chains** contains a combined move-and-resize example and a thirds loop.
+- For a **Layout**, capture an arrangement and choose **Apply** in Settings. Run the layout to restore the arrangement. App-specific layouts match by app and window title, with an index fallback. Any-window layouts use the active window first and the most recently focused available windows next. The layout editor controls display scaling and which overlapping windows are included.

@@ -36,13 +36,15 @@ struct ActionEditor: View {
 
     let renameOnAppear: Bool
     let captureWindows: (() throws -> [SavedWindow])?
+    let captureWindowSize: (() throws -> CGSize)?
     let onSave: (CustomAction) throws -> Void
 
     init(action: CustomAction, renameOnAppear: Bool, captureWindows: (() throws -> [SavedWindow])? = nil,
-         onSave: @escaping (CustomAction) throws -> Void) {
+         captureWindowSize: (() throws -> CGSize)? = nil, onSave: @escaping (CustomAction) throws -> Void) {
         state = EditorState(action: action)
         self.renameOnAppear = renameOnAppear
         self.captureWindows = captureWindows
+        self.captureWindowSize = captureWindowSize
         self.onSave = onSave
     }
 
@@ -90,6 +92,9 @@ struct ActionEditor: View {
         case let .resize(width, height):
             integerField("Width", value: width, range: 1...20000) { .resize(width: $0, height: height) }
             integerField("Height", value: height, range: 1...20000) { .resize(width: width, height: $0) }
+            if let captureWindowSize {
+                Button("Use Active Window Size") { captureSize(from: captureWindowSize) }
+            }
         case let .moveAndResize(region):
             percentageField("Left", region: region, component: \.origin.x, minimum: 0, maximum: 1 - region.width)
             percentageField("Top", region: region, component: \.origin.y, minimum: 0, maximum: 1 - region.height)
@@ -180,6 +185,18 @@ struct ActionEditor: View {
     }
 
     private var isDirty: Bool { state.saved != state.draft || proposedShortcut != state.saved.shortcut }
+
+    private func captureSize(from source: () throws -> CGSize) {
+        do {
+            let size = try source()
+            let width = Int(min(max(size.width, 1), 20000).rounded())
+            let height = Int(min(max(size.height, 1), 20000).rounded())
+            state.draft.configuration = .resize(width: width, height: height)
+            state.error = nil
+        } catch {
+            state.error = error.localizedDescription
+        }
+    }
 
     private func capture(_ layout: SavedLayout, from source: () throws -> [SavedWindow]) {
         do {

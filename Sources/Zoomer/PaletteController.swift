@@ -195,7 +195,6 @@ final class PaletteController: NSObject {
             guard let self, let hit = self.shown else { return }
             switch action {
             case .actions: self.openMenu(self.store.tree.roots, from: button)
-            case .grid: self.openGrid(self.standardGrid(for: hit))
             default:
                 self.finish(hit)
                 self.onCommand?(action, hit.window)
@@ -203,13 +202,18 @@ final class PaletteController: NSObject {
         }
     }
 
+    func selectGrid(on display: CGDirectDisplayID, landscape: GridSize, portrait: GridSize,
+                    onCancel: @escaping () -> Void, onSelect: @escaping (SnapDropTarget) -> Void) {
+        dismiss()
+        regionSelector.begin(preferredDisplay: display, grids: (landscape, portrait), onCancel: onCancel,
+                             onSelect: onSelect)
+    }
+
     private func select(_ action: CustomAction, from button: NSButton?) {
         guard let hit = shown else { return }
         switch action.configuration {
         case .folder:
             if let button { openMenu(action.children, from: button) }
-        case let .useGrid(landscape, portrait):
-            openGrid(usesPortrait(hit) ? portrait : landscape)
         default:
             finish(hit)
             onAction?(action, hit.window)
@@ -222,13 +226,6 @@ final class PaletteController: NSObject {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
         menuTracking = false
         leftAt = nil
-    }
-
-    private func openGrid(_ grid: GridSize) {
-        guard let hit = shown, let primaryTop = NSScreen.screens.first?.frame.maxY,
-              let screen = try? engine.display(for: hit.frame) else { return }
-        panel.setGrid(grid)
-        positionPanel(hit: hit, visibleFrame: screen.visibleFrame, primaryTop: primaryTop)
     }
 
     private func usesPortrait(_ hit: TrafficButtonHit) -> Bool {

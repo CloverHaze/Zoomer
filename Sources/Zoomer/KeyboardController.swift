@@ -3,7 +3,7 @@ import ApplicationServices
 
 enum KeyboardWindowCommand {
     case move(WindowAnchor), half(WindowAnchor), edge(WindowAnchor)
-    case revert, fill, center
+    case revert, fill, center, grid
 }
 
 @MainActor
@@ -176,6 +176,7 @@ final class KeyboardController: NSObject {
         case 36, 76: return .revert
         case 49: return .fill
         case 48: return .center
+        case 5: return .grid
         default: return nil
         }
     }
@@ -299,7 +300,8 @@ final class KeyboardController: NSObject {
             .init(key: "⌥ + Arrow keys", title: "Move to Edge", symbol: "rectangle.inset.filled"),
             .init(key: "Return", title: "Revert", symbol: "arrow.uturn.backward"),
             .init(key: "Space", title: "Fill Screen", symbol: "rectangle.fill"),
-            .init(key: "Tab", title: "Center", symbol: "dot.scope")
+            .init(key: "Tab", title: "Center", symbol: "dot.scope"),
+            .init(key: "G", title: "Use Grid", symbol: "square.grid.3x3")
         ]
         var keys = Set<String>()
         var custom: [KeyboardHUD.LegendRow] = []

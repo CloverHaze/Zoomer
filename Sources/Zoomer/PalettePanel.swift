@@ -58,11 +58,6 @@ final class PalettePanel: NSPanel {
         rebuild()
     }
 
-    func setGrid(_ grid: GridSize) {
-        self.grid = grid
-        rebuild()
-    }
-
     private func rebuild() {
         material.subviews.forEach { $0.removeFromSuperview() }
         let step = (29 * scale).rounded()

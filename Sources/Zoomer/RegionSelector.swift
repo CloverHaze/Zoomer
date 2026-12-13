@@ -3,13 +3,16 @@ import AppKit
 @MainActor
 final class RegionSelector {
     private var panels: [SelectionPanel] = []
+    private var onCancel: (() -> Void)?
 
     var isSelecting: Bool { !panels.isEmpty }
 
-    func begin(preferredDisplay: CGDirectDisplayID, onSelect: @escaping (SnapDropTarget) -> Void) {
+    func begin(preferredDisplay: CGDirectDisplayID, grids: (landscape: GridSize, portrait: GridSize)? = nil,
+               onCancel: (() -> Void)? = nil, onSelect: @escaping (SnapDropTarget) -> Void) {
         cancel()
         let screens = NSScreen.screens
-        guard let primaryTop = screens.first?.frame.maxY else { return }
+        guard let primaryTop = screens.first?.frame.maxY else { onCancel?(); return }
+        self.onCancel = onCancel
         var preferredPanel: SelectionPanel?
         for screen in screens {
             let panel = SelectionPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -24,10 +27,12 @@ final class RegionSelector {
             panel.acceptsMouseMovedEvents = true
 
             let usableFrame = screen.visibleFrame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
-            let view = SelectionView(frame: CGRect(origin: .zero, size: screen.frame.size), usableFrame: usableFrame)
+            let grid = grids.map { GridGeometry.normalized(usableFrame.height > usableFrame.width ? $0.portrait : $0.landscape) }
+            let view = SelectionView(frame: CGRect(origin: .zero, size: screen.frame.size), usableFrame: usableFrame,
+                                     grid: grid)
             view.onCancel = { [weak self] in self?.cancel() }
             view.onComplete = { [weak self] selection in
-                self?.cancel()
+                self?.dismiss()
                 let selected = selection.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
                 onSelect(SnapDropTarget(frame: WindowGeometry.flip(selected, primaryTop: primaryTop),
                                         bounds: WindowGeometry.flip(screen.visibleFrame, primaryTop: primaryTop)))
@@ -44,6 +49,13 @@ final class RegionSelector {
     }
 
     func cancel() {
+        let callback = onCancel
+        dismiss()
+        callback?()
+    }
+
+    private func dismiss() {
+        onCancel = nil
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
     }
@@ -55,13 +67,15 @@ final class RegionSelector {
 
     private final class SelectionView: NSView {
         let usableFrame: CGRect
+        let grid: GridSize?
         var onComplete: ((CGRect) -> Void)?
         var onCancel: (() -> Void)?
         private var start: CGPoint?
         private var selection: CGRect?
 
-        init(frame: CGRect, usableFrame: CGRect) {
+        init(frame: CGRect, usableFrame: CGRect, grid: GridSize?) {
             self.usableFrame = usableFrame
+            self.grid = grid
             super.init(frame: frame)
             setAccessibilityLabel("Select a window region")
         }
@@ -82,6 +96,7 @@ final class RegionSelector {
             shade.windingRule = .evenOdd
             NSColor.black.withAlphaComponent(0.20).setFill()
             shade.fill()
+            if let grid { drawGrid(grid) }
             guard let selection, selection.width > 0, selection.height > 0 else { return }
             let outline = NSBezierPath(rect: selection.insetBy(dx: 0.5, dy: 0.5))
             outline.lineWidth = 1
@@ -91,6 +106,23 @@ final class RegionSelector {
             outline.setLineDash([4, 3], count: 2, phase: 0)
             NSColor.white.setStroke()
             outline.stroke()
+        }
+
+        private func drawGrid(_ grid: GridSize) {
+            let lines = NSBezierPath()
+            for column in 0...grid.columns {
+                let x = usableFrame.minX + usableFrame.width * CGFloat(column) / CGFloat(grid.columns)
+                lines.move(to: CGPoint(x: x, y: usableFrame.minY))
+                lines.line(to: CGPoint(x: x, y: usableFrame.maxY))
+            }
+            for row in 0...grid.rows {
+                let y = usableFrame.minY + usableFrame.height * CGFloat(row) / CGFloat(grid.rows)
+                lines.move(to: CGPoint(x: usableFrame.minX, y: y))
+                lines.line(to: CGPoint(x: usableFrame.maxX, y: y))
+            }
+            NSColor.white.withAlphaComponent(0.50).setStroke()
+            lines.lineWidth = 0.7
+            lines.stroke()
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -104,7 +136,7 @@ final class RegionSelector {
 
         override func mouseUp(with event: NSEvent) {
             update(event)
-            if let selection, selection.width >= 8, selection.height >= 8 {
+            if let selection, (grid != nil || (selection.width >= 8 && selection.height >= 8)) {
                 onComplete?(selection)
             } else {
                 start = nil
@@ -123,7 +155,11 @@ final class RegionSelector {
         private func update(_ event: NSEvent) {
             guard let start else { return }
             let endpoint = convert(event.locationInWindow, from: nil)
-            selection = WindowGeometry.selection(from: start, to: endpoint, within: usableFrame)
+            if let grid {
+                selection = GridGeometry.selection(from: start, to: endpoint, in: usableFrame, grid: grid)
+            } else {
+                selection = WindowGeometry.selection(from: start, to: endpoint, within: usableFrame)
+            }
             needsDisplay = true
         }
     }
