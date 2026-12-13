@@ -68,11 +68,11 @@ struct PaletteEditor: View {
                     Spacer(minLength: 0)
                 }
 
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: PaletteSettings.columns),
-                          spacing: 4) {
-                    ForEach(0..<(PaletteSettings.columns * PaletteSettings.rows), id: \.self) { index in
-                        slot(index)
-                    }
+                if state.preferences.button == .zoom {
+                    Text("Hovering over the green button opens the placement grid.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    actionSlots
                 }
 
                 HStack(spacing: 16) {
@@ -92,16 +92,20 @@ struct PaletteEditor: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 5) {
-                        Toggle("Enable", isOn: value(\.standardGrid))
-                            .accessibilityLabel("Enable standard grid")
+                        if state.preferences.button != .zoom {
+                            Toggle("Enable", isOn: value(\.standardGrid))
+                                .accessibilityLabel("Enable standard grid")
+                        }
                         Picker("Grid size", selection: value(\.gridSize)) {
                             ForEach(StandardGridSize.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         .labelsHidden()
-                        .disabled(!state.preferences.standardGrid)
+                        .disabled(state.preferences.button != .zoom && !state.preferences.standardGrid)
                         Text("standard grid")
                     }
-                    Toggle("Enable custom actions menu", isOn: value(\.customMenu))
+                    if state.preferences.button != .zoom {
+                        Toggle("Enable custom actions menu", isOn: value(\.customMenu))
+                    }
                     HStack(spacing: 7) {
                         Picker("Zoom button click", selection: value(\.zoomClick)) {
                             ForEach(ZoomButtonClick.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -130,6 +134,15 @@ struct PaletteEditor: View {
             .padding(22)
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var actionSlots: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: PaletteSettings.columns),
+                  spacing: 4) {
+            ForEach(0..<(PaletteSettings.columns * PaletteSettings.rows), id: \.self) { index in
+                slot(index)
+            }
         }
     }
 

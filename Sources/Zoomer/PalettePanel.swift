@@ -68,10 +68,11 @@ final class PalettePanel: NSPanel {
         let step = (29 * scale).rounded()
         let inset: CGFloat = 7
         let columns = (entries.map(\.column).max() ?? 0) + 1
-        let rows = (entries.map(\.row).max() ?? 0) + 1
-        let gridHeight = grid == nil ? 0 : gridWidth * 0.56 + 5
+        let rows = (entries.map(\.row).max() ?? -1) + 1
+        let gridHeight = grid == nil ? 0 : gridWidth * 0.56
+        let gap: CGFloat = rows > 0 && grid != nil ? 5 : 0
         let size = NSSize(width: max(step * CGFloat(columns), grid == nil ? 0 : gridWidth) + inset * 2,
-                          height: step * CGFloat(rows) + inset * 2 + gridHeight)
+                          height: step * CGFloat(rows) + inset * 2 + gridHeight + gap)
         setContentSize(size)
         for entry in entries {
             let button = EntryButton(frame: NSRect(x: inset + CGFloat(entry.column) * step,
@@ -91,7 +92,7 @@ final class PalettePanel: NSPanel {
         }
         if let grid {
             let view = PaletteGrid(frame: NSRect(x: (size.width - gridWidth) / 2, y: inset,
-                                                  width: gridWidth, height: gridHeight - 5),
+                                                  width: gridWidth, height: gridHeight),
                                    grid: grid, select: { [weak self] in self?.onRegion?($0) })
             material.addSubview(view)
         }

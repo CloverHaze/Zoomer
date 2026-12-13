@@ -39,6 +39,6 @@ Zoomer saves the tree to `~/Library/Application Support/Zoomer/Actions.json` and
 
 ## Hover palette
 
-Hover over a window’s green button. Click an icon to arrange that window, or drag across the palette’s grid to select its destination. Hold **Command ⌘** while hovering over the green button to switch between Zoomer and the macOS Zoom menu.
+Hover over a window’s green button and drag across the placement grid to select its destination. Hold **Command ⌘** while hovering over the green button to switch between Zoomer and the macOS Zoom menu.
 
-In **Settings… → Palette**, choose the traffic-light button, delay, size, and the action for a green-button click. Choose **Do nothing** to disable the usual full-screen click, or **Fill screen** to fill the usable display. Click a cell to assign a built-in action, a custom action, or a folder submenu. Choose **None** to clear it. The editor has 66 positions and accepts up to 61 assigned cells.
+In **Settings… → Palette**, choose the traffic-light button, delay, size, and the action for a green-button click. Choose **Do nothing** to disable the usual full-screen click, or **Fill screen** to fill the usable display. Choose the yellow or red button to use the action palette. Click a cell to assign a built-in action, a custom action, or a folder submenu. Choose **None** to clear it. The editor has 66 positions and accepts up to 61 assigned cells.

@@ -136,10 +136,11 @@ final class PaletteController: NSObject {
               let screen = try? engine.display(for: hit.frame) else { return }
         shown = hit
         leftAt = nil
-        let slots = preferences.slots.sorted { $0.key < $1.key }
+        let gridOnly = hit.button == .zoom
+        let slots = gridOnly ? [] : preferences.slots.sorted { $0.key < $1.key }
         let firstColumn = slots.map { $0.key % PaletteSettings.columns }.min() ?? 0
         let firstRow = slots.map { $0.key / PaletteSettings.columns }.min() ?? 0
-        var entries = [command(.revert, column: 0, row: 0)]
+        var entries = gridOnly ? [] : [command(.revert, column: 0, row: 0)]
         for (index, slot) in slots {
             let column = index % PaletteSettings.columns - firstColumn + 1
             let row = index / PaletteSettings.columns - firstRow
@@ -155,10 +156,10 @@ final class PaletteController: NSObject {
                 })
             }
         }
-        if preferences.customMenu, !slots.contains(where: { $0.value == .command(.actions) }) {
+        if !gridOnly, preferences.customMenu, !slots.contains(where: { $0.value == .command(.actions) }) {
             entries.append(command(.actions, column: (entries.map(\.column).max() ?? 0) + 1, row: 0))
         }
-        let grid = preferences.standardGrid ? standardGrid(for: hit) : nil
+        let grid = gridOnly || preferences.standardGrid ? standardGrid(for: hit) : nil
         panel.onRegion = { [weak self] region in
             guard let self, let shown = self.shown else { return }
             self.finish(shown)
